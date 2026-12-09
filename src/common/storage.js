@@ -1490,7 +1490,7 @@ function parseBackup(jsonString) {
   catch (e) { throw backupError('not-json', 'That file is not valid JSON.'); }
   const isTable = (v) => isPlainObject(v);
   if (!isPlainObject(incoming) || !isTable(incoming.workspaces) || !Object.values(incoming.workspaces).some(isPlainObject)) {
-    throw backupError('not-backup', "That file doesn't look like a TabsBoard backup.");
+    throw backupError('not-backup', "That file doesn't look like a GridsBoard backup.");
   }
   const meta = isPlainObject(incoming.meta) ? incoming.meta : {};
   const legacyFlat = isPlainObject(meta.settings) ? meta.settings : null;   // pre-per-workspace backups

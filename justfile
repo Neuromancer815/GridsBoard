@@ -13,8 +13,8 @@ firefox:
 
 # Pack the Firefox build into a versioned .xpi
 pack-firefox: firefox
-    rm -f "TabsBoard-$(node -p "require('./{{dist}}/firefox/manifest.json').version")-fx.xpi"
-    cd {{dist}}/firefox && zip -r -X "../../TabsBoard-$(node -p "require('./manifest.json').version")-fx.xpi" . -x '.*'
+    rm -f "GridsBoard-$(node -p "require('./{{dist}}/firefox/manifest.json').version")-fx.xpi"
+    cd {{dist}}/firefox && zip -r -X "../../GridsBoard-$(node -p "require('./manifest.json').version")-fx.xpi" . -x '.*'
 
 # Build both browser targets
 build: chrome firefox
@@ -38,4 +38,4 @@ sync:
 # Remove generated builds and the packed .xpi
 clean:
     rm -rf {{dist}}
-    rm -f TabsBoard-*-fx.xpi
+    rm -f GridsBoard-*-fx.xpi

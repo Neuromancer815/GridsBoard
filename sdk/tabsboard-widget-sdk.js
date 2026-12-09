@@ -1,4 +1,4 @@
-/* TabsBoard widget SDK (protocol v1)
+/* GridsBoard widget SDK (protocol v1; TabsBoard-compatible API)
  *
  * Include this in your widget page, then:
  *
@@ -45,7 +45,7 @@
     function emit(event, data) {
       const set = listeners.get(event);
       if (!set) return;
-      for (const fn of Array.from(set)) { try { fn(data); } catch (e) { console.error('[TabsBoard] listener error', e); } }
+      for (const fn of Array.from(set)) { try { fn(data); } catch (e) { console.error('[GridsBoard] listener error', e); } }
     }
 
     port.onmessage = (e) => {
@@ -119,10 +119,10 @@
     const timeoutMs = (options && options.timeoutMs) || 10000;
     return new Promise((resolve, reject) => {
       if (typeof window === 'undefined' || window.parent === window) {
-        reject(new TabsBoardError('not_embedded', 'This page is not running inside a TabsBoard widget frame'));
+        reject(new TabsBoardError('not_embedded', 'This page is not running inside a GridsBoard widget frame'));
         return;
       }
-      const timer = setTimeout(() => { window.removeEventListener('message', onMsg); reject(new TabsBoardError('timeout', 'TabsBoard did not answer the handshake')); }, timeoutMs);
+      const timer = setTimeout(() => { window.removeEventListener('message', onMsg); reject(new TabsBoardError('timeout', 'GridsBoard did not answer the handshake')); }, timeoutMs);
       function onMsg(e) {
         if (e.source !== window.parent) return;
         const d = e.data;

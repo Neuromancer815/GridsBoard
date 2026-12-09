@@ -5,7 +5,7 @@
 
 <div align="center">
 
-# 🗂️ TabsBoard
+# 🗂️ GridsBoard
 
 **A new tab page for people with too many tabs.**
 
@@ -15,6 +15,10 @@ workspaces, saved sessions, and a tab list that can actually get out of your way
 **v2.0.0** · Chrome (MV3) + Firefox (MV2) · one shared codebase
 
 </div>
+
+GridsBoard is a fork of [TabsBoard by MAHcodes](https://github.com/MAHcodes/TabsBoard),
+maintained at [Neuromancer815/GridsBoard](https://github.com/Neuromancer815/GridsBoard).
+The original MIT license and copyright notice are preserved.
 
 ---
 
@@ -36,7 +40,7 @@ workspaces, saved sessions, and a tab list that can actually get out of your way
 - 🧭 **Command palette** — `Ctrl/⌘ K` to jump to a bookmark, a tab, or any command.
 - ⌨️ **Address bar** — type `tb` then anything to search your bookmarks, tabs, and
   sessions without leaving the URL bar.
-- 🖱️ **Right-click menu** — add the page, a link, or a selection to TabsBoard.
+- 🖱️ **Right-click menu** — add the page, a link, or a selection to GridsBoard.
 - 🎨 **187 themes** — every Monkeytype palette, plus a builder for your own.
 - 🌍 **Weather, RSS, downloads, history, most-visited, CPU** as widgets.
 - 💾 **Yours, locally** — everything lives in browser storage. No account, no
@@ -83,7 +87,7 @@ or the Firefox add-on shortcuts page):
 
 | Command | Default |
 | --- | --- |
-| Open TabsBoard | `Alt+⇧D` |
+| Open GridsBoard | `Alt+⇧D` |
 | Quick-add current tab | `Ctrl/⌘+⇧A` |
 | Toggle sidebar | `Alt+⇧S` |
 
@@ -97,12 +101,8 @@ or the Firefox add-on shortcuts page):
 
 ### 🦊 Firefox
 
-Install it from AMO:
-[addons.mozilla.org/firefox/addon/tabsboard](https://addons.mozilla.org/en-US/firefox/addon/tabsboard/)
-— click **Add to Firefox**. That install is signed by Mozilla, survives restarts,
-and updates on its own.
-
-Or build it yourself and load the folder directly:
+Build GridsBoard yourself (see below) and load it directly. The upstream
+TabsBoard listing on AMO installs the original extension, not this fork.
 
 1. `about:debugging#/runtime/this-firefox`
 2. **Load Temporary Add-on…** → pick `dist/firefox/manifest.json`
@@ -189,7 +189,7 @@ dist/                     generated builds
 ```
 
 Data is versioned with a single `SCHEMA_VERSION` (currently `1`). There is no
-migration ladder: if the stored data doesn't match, TabsBoard starts fresh
+migration ladder: if the stored data doesn't match, GridsBoard starts fresh
 rather than trying to repair it.
 
 ## 🙏 Acknowledgements
@@ -203,9 +203,8 @@ rather than trying to repair it.
 - **[Open-Meteo](https://open-meteo.com)** — weather data and city search.
   CC BY 4.0, attribution appreciated. 🌤️
 
-Everything else was written here. If you spot code that looks like it came from
-somewhere else, that's a bug — please open an issue so I can credit it or rip it
-out.
+GridsBoard is based on **[TabsBoard](https://github.com/MAHcodes/TabsBoard)** by
+MAHcodes. The acknowledgements above are preserved from the upstream project.
 
 ## ⚖️ License
 

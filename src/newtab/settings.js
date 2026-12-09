@@ -244,7 +244,7 @@
 
     $('#export-json-btn').onclick = async () => {
       const day = new Date().toISOString().slice(0, 10);
-      downloadFile(`tabsboard-backup-${day}.json`, await DB.exportJSON(), 'application/json');
+      downloadFile(`gridsboard-backup-${day}.json`, await DB.exportJSON(), 'application/json');
       toast('Backup exported — it includes every workspace and its settings');
     };
     $('#export-html-btn').onclick = () => {
@@ -260,13 +260,13 @@
       if (file) await startBackupImport(file);
     };
     $('#danger-clear-all-btn').onclick = async () => {
-      if (!(await uiConfirm('Clear ALL data? This permanently deletes every workspace, board, collection, bookmark, session, widget, and setting, and resets TabsBoard to a fresh install. This cannot be undone.', { title: 'Clear all data', okLabel: 'Clear all data', danger: true }))) return;
+      if (!(await uiConfirm('Clear ALL data? This permanently deletes every workspace, board, collection, bookmark, session, widget, and setting, and resets GridsBoard to a fresh install. This cannot be undone.', { title: 'Clear all data', okLabel: 'Clear all data', danger: true }))) return;
       await DB.clearAll();
       await reload();
       applySettings();
       hideOverlay('#settings-overlay');
       sendMsg('REBUILD_MENUS');
-      toast('All data cleared — TabsBoard is back to a fresh install');
+      toast('All data cleared — GridsBoard is back to a fresh install');
     };
   }
 

@@ -234,17 +234,17 @@ async function rebuildContextMenus() {
 
     chrome.contextMenus.create({
       id: CONTEXT_MENU_PAGE,
-      title: 'Add page to TabsBoard',
+      title: 'Add page to GridsBoard',
       contexts: ['page']
     });
     chrome.contextMenus.create({
       id: CONTEXT_MENU_LINK,
-      title: 'Add link to TabsBoard',
+      title: 'Add link to GridsBoard',
       contexts: ['link']
     });
     chrome.contextMenus.create({
       id: CONTEXT_MENU_SELECTION,
-      title: 'Save selection to TabsBoard',
+      title: 'Save selection to GridsBoard',
       contexts: ['selection']
     });
 
@@ -280,7 +280,7 @@ async function showNotification(kind, message) {
     const flag = NOTIFICATION_KINDS[kind];
     if (flag && !n[flag]) return { skipped: true };
 
-    const opts = { type: 'basic', iconUrl: 'icons/icon128.png', title: 'TabsBoard', message };
+    const opts = { type: 'basic', iconUrl: 'icons/icon128.png', title: 'GridsBoard', message };
     // These two options are Chrome-only; Firefox rejects unknown properties outright.
     const isFirefox = !!(chrome.runtime.getManifest && chrome.runtime.getManifest().browser_specific_settings);
     if (!isFirefox) {
@@ -1023,7 +1023,7 @@ function openWebSearch(q) {
   });
 }
 if (chrome.omnibox) {
-  chrome.omnibox.setDefaultSuggestion({ description: 'TabsBoard — search collections, bookmarks & sessions' });
+  chrome.omnibox.setDefaultSuggestion({ description: 'GridsBoard — search collections, bookmarks & sessions' });
   chrome.omnibox.onInputChanged.addListener((text, suggest) => {
     const q = (text || '').trim().toLowerCase();
     if (!q || !chrome.omnibox) { suggest([]); return; }

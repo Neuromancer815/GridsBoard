@@ -92,7 +92,7 @@
   }
 
   function showDone() {
-    document.body.innerHTML = '<div class="done">✓ Added to TabsBoard</div>';
+    document.body.innerHTML = '<div class="done">✓ Added to GridsBoard</div>';
     setTimeout(() => window.close(), 900);
   }
 

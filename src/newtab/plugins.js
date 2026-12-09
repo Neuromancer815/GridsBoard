@@ -214,7 +214,7 @@
       if (inst.connected || inst.destroyed) return;
       const id = inst.widgetId;
       teardownFrame(inst);
-      pluginStatus(body, 'Couldn’t start ' + plugin.name + '. The page may be blocking embedding (X-Frame-Options / frame-ancestors) or doesn’t use the TabsBoard SDK.',
+      pluginStatus(body, 'Couldn’t start ' + plugin.name + '. The page may be blocking embedding (X-Frame-Options / frame-ancestors) or doesn’t use the GridsBoard SDK.',
         [{ label: 'Retry', fn: () => reloadPluginWidget(id) }]);
     }, PLUGIN_HANDSHAKE_TIMEOUT_MS);
   }

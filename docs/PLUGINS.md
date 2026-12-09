@@ -1,7 +1,10 @@
-# TabsBoard widget plugins
+# GridsBoard widget plugins
 
 Third-party widgets run in **sandboxed iframes** and talk to the dashboard over a
 small, permission-gated message API.
+
+The SDK filename, `TabsBoard` API, and `tb:` protocol names are retained for
+compatibility with existing TabsBoard widgets.
 
 ```
  dashboard (extension page)                    widget (your https:// page)
@@ -9,7 +12,7 @@ small, permission-gated message API.
  │ plugins.js  ◄──────────────┼───────────────┤ <iframe sandbox="allow-scripts">
  │  validates, gates, limits  │   tb:init +   │  opaque origin, no extension │
  │  PluginProtocol dispatcher ├──► MessagePort│  APIs, no dashboard DOM      │
- └────────────────────────────┘◄──────────────►  TabsBoard SDK (RPC)         │
+ └────────────────────────────┘◄──────────────►  GridsBoard SDK (RPC)        │
                                                └──────────────────────────────┘
 ```
 

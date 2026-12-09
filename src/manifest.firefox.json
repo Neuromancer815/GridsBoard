@@ -1,6 +1,6 @@
 {
   "manifest_version": 2,
-  "name": "TabsBoard",
+  "name": "GridsBoard",
   "version": "2.0.0",
   "description": "A rich, customizable new-tab dashboard for organizing bookmarks into collections and workspaces, with tab sessions and quick-add.",
   "icons": {
@@ -35,7 +35,7 @@
   "commands": {
     "open-dashboard": {
       "suggested_key": { "default": "Alt+Shift+D" },
-      "description": "Open TabsBoard"
+      "description": "Open GridsBoard"
     },
     "quick-add-tab": {
       "suggested_key": { "default": "Ctrl+Shift+A", "mac": "Command+Shift+A" },
