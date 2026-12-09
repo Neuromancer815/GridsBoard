@@ -923,11 +923,10 @@
   /* ============ WIDGETS: add ============ */
   const WIDGET_TYPE_LABELS = {
     notes: 'Notes', todo: 'To-Do', clock: 'Clock',
-    search: 'Search box', countdown: 'Countdown', pomodoro: 'Pomodoro', timer: 'Timer', stopwatch: 'Stopwatch',
-    weather: 'Weather', rss: 'RSS Feed', topSites: 'Most visited', downloads: 'Recent downloads', history: 'Browsing history',
-    cpu: 'CPU'
+    topSites: 'Most visited', downloads: 'Recent downloads', history: 'Browsing history'
   };
   async function addWidget(type) {
+    if (!WIDGET_TYPE_LABELS[type] && type !== 'collection') { toast('That widget type is no longer available'); return; }
     // Most visited / History are snapshotted into a *real* collection
     // (stored bookmarks + a normal collection widget), not rendered as a
     // live browser-data view.
@@ -962,17 +961,9 @@
       <div class="ws-item" data-act="notes"><span class="mi-ic">${ICONS.notes}</span>Notes</div>
       <div class="ws-item" data-act="todo"><span class="mi-ic">${ICONS.checkSquare}</span>To-Do</div>
       <div class="ws-item" data-act="clock"><span class="mi-ic">${ICONS.clock}</span>Clock</div>
-      <div class="ws-item" data-act="search"><span class="mi-ic">${ICONS.search}</span>Search</div>
-      <div class="ws-item" data-act="countdown"><span class="mi-ic">${ICONS.hourglass}</span>Countdown</div>
-      <div class="ws-item" data-act="pomodoro"><span class="mi-ic">${ICONS.target}</span>Pomodoro</div>
-      <div class="ws-item" data-act="timer"><span class="mi-ic">${ICONS.timer}</span>Timer</div>
-      <div class="ws-item" data-act="stopwatch"><span class="mi-ic">${ICONS.stopwatch}</span>Stopwatch</div>
-      <div class="ws-item" data-act="weather"><span class="mi-ic">${ICONS.cloudSun}</span>Weather</div>
-      <div class="ws-item" data-act="rss"><span class="mi-ic">${ICONS.rss}</span>RSS Feed</div>
       <div class="ws-item" data-act="topSites"><span class="mi-ic">${ICONS.grid}</span>Most visited</div>
       <div class="ws-item" data-act="downloads"><span class="mi-ic">${ICONS.download}</span>Downloads</div>
-      <div class="ws-item" data-act="history"><span class="mi-ic">${ICONS.rotateCcwClock}</span>History</div>
-      <div class="ws-item" data-act="cpu"><span class="mi-ic">${ICONS.cpu}</span>CPU</div>${pluginAddMenuHtml()}`;
+      <div class="ws-item" data-act="history"><span class="mi-ic">${ICONS.rotateCcwClock}</span>History</div>${pluginAddMenuHtml()}`;
     const close = showDropdown(menu, rect, 200);
     $$('.ws-item', menu).forEach(item => {
       item.onclick = () => {

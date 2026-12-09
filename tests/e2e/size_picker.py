@@ -50,9 +50,5 @@ with run('dark', path=PAGE) as (pg, errs):
     menu(pg); open_size(pg)
     pg.click('.size-grid button[data-c="6"][data-r="6"]'); settle(pg, 600)
     assert size(pg) == [6, 6]
-    # canvas keeps free resize: no picker there
-    pg.click('#board-view-toggle [data-val=canvas]'); settle(pg, 800)
-    menu(pg)
-    assert pg.locator('[data-sub=size]').count() == 0 and pg.locator('.size-grid').count() == 0
     assert not errs, errs
 print('size picker e2e passed')

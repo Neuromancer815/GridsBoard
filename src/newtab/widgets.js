@@ -1,6 +1,5 @@
-  /* Widget-board rendering: workspace bar, open-tabs/recently-closed sidebar,
-   the reconciled board, every widget renderer (clock, timer, pomodoro,
-   weather, RSS, …) and the drag/resize/drop indicators. Pure classic script
+  /* Widget-board rendering: workspace bar, the reconciled grid,
+   widget renderers and the drag/resize/drop indicators. Pure classic script
    that composes with dashboard.js/bookmarks.js/palette.js/settings.js via the
    shared global scope — see index.html for load order. */
   /* ============ WORKSPACE BAR ============ */
@@ -81,307 +80,7 @@
     });
   }
 
-  /* ============ SIDEBAR: OPEN TABS / RECENTLY CLOSED (one list, toggled) ============ */
-  let lastSidebarSig = null;
-  function sidebarSig() {
-    const s = DB.settingsOf(STATE).tabsList;
-    const list = sidebarShowingClosed ? RECENTLY_CLOSED : OPEN_TABS;
-    let h = 0;
-    for (const t of list) {
-      const str = (t.id || t.sessionId || '') + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.favIconUrl || '') + '|' +
-        (t.pinned ? 1 : 0) + '|' + (t.discarded ? 1 : 0) + '|' + (t.audible ? 1 : 0) + '|' + ((t.mutedInfo && t.mutedInfo.muted) ? 1 : 0) + '|' + (t.closedAt || 0);
-      for (let i = 0; i < str.length; i++) h = ((h << 5) - h + str.charCodeAt(i)) | 0;
-    }
-    return (sidebarShowingClosed ? 'rc:' : 'ot:') + h + '|' + s.groupPinned + '|' + s.showTabAudio + '|' + s.dimInactive + '|' + s.inactiveOpacity + '|' + s.inactiveGrayscale + '|' + !!DB.settingsOf(STATE).sidebarCompact + '|' + DB.settingsOf(STATE).faviconSource + '|sel:' + Array.from(SELECTED_TABS).sort().join(',');
-  }
-  function renderSidebar() {
-    // Board edits / workspace switches call this on every pass, but the tab
-    // list only changes when tabs actually change — skipping the rebuild here
-    // keeps scroll position and hover state intact the rest of the time.
-    if (lastSidebarSig === sidebarSig()) return;
-    lastSidebarSig = sidebarSig();
-
-    const list = $('#open-tabs-list');
-    list.innerHTML = '';
-
-    const closedToggle = $('#sidebar-closed-toggle');
-    closedToggle.classList.toggle('active', sidebarShowingClosed);
-    closedToggle.setAttribute('aria-pressed', String(sidebarShowingClosed));
-    closedToggle.title = sidebarShowingClosed ? 'Show open tabs' : 'Show recently closed';
-    const titleEl = $('#sidebar-heading-title');
-    if (titleEl) titleEl.textContent = sidebarShowingClosed ? 'Recently closed' : 'Open tabs';
-
-    if (sidebarShowingClosed) {
-      renderRecentlyClosedRows(list);
-      return;
-    }
-
-    const s = DB.settingsOf(STATE).tabsList;
-    const pinned = OPEN_TABS.filter(t => t.pinned);
-    const rest = OPEN_TABS.filter(t => !t.pinned);
-
-    if (s.groupPinned) {
-      if (pinned.length) {
-        const pinnedBoundary = el('div', 'tab-group-boundary');
-        pinnedBoundary.dataset.group = 'pinned';
-        list.appendChild(pinnedBoundary);
-        pinned.forEach(t => list.appendChild(renderTabRow(t)));
-      }
-      const tabsBoundary = el('div', 'tab-group-boundary tab-group-divider' + (pinned.length ? ' is-visible' : ' is-pin-slot'));
-      tabsBoundary.dataset.group = 'tabs';
-      list.appendChild(tabsBoundary);
-      rest.forEach(t => list.appendChild(renderTabRow(t)));
-    } else {
-      OPEN_TABS.forEach(t => list.appendChild(renderTabRow(t)));
-    }
-    if (!OPEN_TABS.length) list.appendChild(el('div', 'empty-collection-hint', 'No open tabs'));
-  }
-
-  function renderTabRow(tab) {
-    const s = DB.settingsOf(STATE).tabsList;
-    const muted = !!(tab.mutedInfo && tab.mutedInfo.muted);
-    const showAudio = s.showTabAudio !== false && (tab.audible || muted);
-    const row = el('div', 'tab-row' + (SELECTED_TABS.has(tab.id) ? ' selected' : ''));
-    if (s.dimInactive && tab.discarded) row.classList.add('tab-inactive');
-    row.draggable = true;
-    row.dataset.tabId = tab.id;
-    /* Pinned rows turn their single action button into a two-state control: a
-       minus that unloads the tab while it is still loaded, then an × once it
-       is unloaded and closing is all that's left. Browsers refuse to discard
-       the focused tab, so the active one keeps the plain ×. */
-    const canUnload = tab.pinned && canUnloadTab(tab);
-    row.innerHTML = `
-      ${favImg(tab.url, tab.favIconUrl, 'favicon')}
-      ${showAudio ? `<button class="tab-audio${muted ? ' is-muted' : ''}" data-act="mute" title="${muted ? 'Unmute tab' : 'Mute tab'}">${muted ? ICONS.mute : ICONS.unmute}</button>` : ''}
-      <span class="tab-title" title="${escapeHtml(tab.title)}">${escapeHtml(tab.title || tab.url)}</span>
-      ${SELECTED_TABS.has(tab.id) ? `<span class="tab-check">${ICONS.check}</span>` : ''}
-      <span class="tab-icons">
-        <button data-act="${canUnload ? 'unload' : 'close'}" class="${canUnload ? 'tab-unload' : 'tab-close'}" title="${canUnload ? 'Unload tab' : 'Close tab'}">${canUnload ? ICONS.minus : ICONS.close}</button>
-      </span>`;
-    row.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('application/x-tdb-tab', JSON.stringify(tab));
-      draggedTab = tab;
-      row.classList.add('dragging');
-      document.body.classList.add('dragging-tab');
-      $('#open-tabs-list').classList.add('dragging-open-tab');
-    });
-    row.addEventListener('dragend', () => {
-      row.classList.remove('dragging');
-      document.body.classList.remove('dragging-tab');
-      $('#open-tabs-list').classList.remove('dragging-open-tab');
-      draggedTab = null;
-    });
-    row.addEventListener('click', (e) => {
-      if (e.target.closest('[data-act]')) return;
-      const mod = e.metaKey || e.ctrlKey || e.shiftKey;
-      if (!mod && !SELECTED_TABS.size) { sendMsg('FOCUS_TAB', { tabId: tab.id }); return; }
-      toggleTabSelected(tab.id, e);
-    });
-    const closeBtn = row.querySelector('[data-act=close]');
-    if (closeBtn) closeBtn.onclick = async (e) => {
-      e.stopPropagation();
-      await sendMsg('CLOSE_TAB', { tabId: tab.id });
-      await refreshOpenTabs(); await refreshRecentlyClosed();
-      renderSidebar();
-    };
-    const unloadBtn = row.querySelector('[data-act=unload]');
-    if (unloadBtn) unloadBtn.onclick = async (e) => {
-      e.stopPropagation();
-      await unloadTab(tab);
-    };
-    const audioBtn = row.querySelector('[data-act=mute]');
-    if (audioBtn) audioBtn.onclick = async (e) => {
-      e.stopPropagation();
-      await sendMsg('TOGGLE_MUTE_TAB', { tabId: tab.id });
-      await refreshOpenTabs(); renderSidebar();
-    };
-    row.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const x = e.clientX, y = e.clientY;
-      openTabMenu(tab, { getBoundingClientRect: () => ({ left: x, top: y, bottom: y, right: x, width: 0, height: 0 }) });
-    });
-    return row;
-  }
-
-  function toggleTabSelected(tabId, evt) {
-    const wasSel = SELECTED_TABS.has(tabId);
-    const mod = evt && (evt.metaKey || evt.ctrlKey || evt.shiftKey);
-    if (!mod && !wasSel) SELECTED_TABS.clear();
-    if (wasSel) SELECTED_TABS.delete(tabId); else SELECTED_TABS.add(tabId);
-    renderSidebar();
-  }
-
-  function tabIdsAbove(tab) { return OPEN_TABS.filter(t => !t.pinned && t.index < tab.index).map(t => t.id); }
-  function tabIdsBelow(tab) { return OPEN_TABS.filter(t => !t.pinned && t.index > tab.index).map(t => t.id); }
-  function tabIdsOthers(tab) { return OPEN_TABS.filter(t => !t.pinned && t.id !== tab.id).map(t => t.id); }
-
-  async function closeTabIds(ids) {
-    if (!ids.length) return;
-    ids.forEach(id => SELECTED_TABS.delete(id));
-    await sendMsg('CLOSE_TABS', { tabIds: ids });
-    await refreshOpenTabs(); await refreshRecentlyClosed();
-    renderSidebar();
-  }
-
-  /* Unload = free the tab's memory but keep it in the strip. Shared by the
-     pinned row's minus button and the context menu's Unload Tab item, so both
-     report the same result the same way. */
-  function canUnloadTab(tab) { return !tab.discarded && !tab.active; }
-
-  async function unloadTab(tab) {
-    const res = await sendMsg('DISCARD_TAB', { tabId: tab.id });
-    if (res && res.ok) toast('Tab unloaded');
-    else toast("Couldn't unload that tab" + ((res && res.error) ? ': ' + res.error : ''));
-    await refreshOpenTabs(); renderSidebar();
-  }
-
-  /* Live mute-state sync for the open-tab context menu. The menu is built
-     from a snapshot, so if the tab is muted/unmuted from the browser itself
-     the label would go stale — this patches the open menu's Mute row in place
-     whenever tabs change, and closes the menu if the tab disappears. All
-     close paths clear it via isConnected on the next update. */
-  let openTabLive = null;
-  function ensureTabLiveSync() {
-    if (tabLiveMsgRegistered) return;
-    tabLiveMsgRegistered = true;
-    chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.type === 'TABS_CHANGED') syncOpenTabMenuMute();
-    });
-  }
-  let tabLiveMsgRegistered = false;
-  function syncOpenTabMenuMute() {
-    const live = openTabLive;
-    if (!live) return;
-    if (!live.el.isConnected) { openTabLive = null; return; }
-    const fresh = OPEN_TABS.find(t => t.id === live.tabId);
-    if (!fresh) { openTabLive = null; live.close(); return; }
-    const m = !!(fresh.mutedInfo && fresh.mutedInfo.muted);
-    if (m !== live.muted) {
-      live.muted = m;
-      live.el.innerHTML = `<span class="mi-ic">${m ? ICONS.unmute : ICONS.mute}</span>${m ? 'Unmute Tab' : 'Mute Tab'}`;
-    }
-  }
-
-  function openTabMenu(tab, anchorBtn) {
-    const rect = anchorBtn.getBoundingClientRect();
-    const menu = el('div', 'dropdown-menu');
-
-    const pinned = tab.pinned;
-    const muted = tab.mutedInfo && tab.mutedInfo.muted;
-    const canUnload = canUnloadTab(tab);
-    const isSelected = SELECTED_TABS.has(tab.id);
-    const selCount = SELECTED_TABS.size;
-    const selThis = isSelected && selCount > 1;
-
-    menu.innerHTML = `
-      <div class="ws-item" data-act="addcol"><span class="mi-ic">${ICONS.folderPlus}</span>Add to Collection…</div>
-      <hr>
-      <div class="ws-item" data-act="reload"><span class="mi-ic">${ICONS.refresh}</span>Reload Tab</div>
-      <div class="ws-item" data-act="mute"><span class="mi-ic">${muted ? ICONS.unmute : ICONS.mute}</span>${muted ? 'Unmute Tab' : 'Mute Tab'}</div>
-      ${canUnload ? `<div class="ws-item" data-act="unload"><span class="mi-ic">${ICONS.archive}</span>Unload Tab</div>` : ''}
-      <hr>
-      <div class="ws-item" data-act="details"><span class="mi-ic">${ICONS.target}</span>Details<span class="mi-right">${ICONS.chevronRight}</span></div>
-      <hr>
-      <div class="ws-item" data-act="pin"><span class="mi-ic">${pinned ? ICONS.pinOff : ICONS.pin}</span>${pinned ? 'Unpin Tab' : 'Pin Tab'}</div>
-      <div class="ws-item" data-act="dup"><span class="mi-ic">${ICONS.copyPlus}</span>Duplicate Tab</div>
-      <div class="ws-item" data-act="movewin"><span class="mi-ic">${ICONS.externalWindow}</span>Move to New Window</div>
-      <hr>
-      <div class="ws-item" data-act="select"><span class="mi-ic">${isSelected ? ICONS.check : ICONS.checkSquare}</span>${isSelected ? 'Deselect Tab' : 'Select Tab'}${selCount > 1 ? ` (${selCount} selected)` : ''}</div>
-      <hr>
-      <div class="ws-item" data-act="close-this" data-close><span class="mi-ic">${ICONS.close}</span>${selThis ? `Close Selected Tabs (${selCount})` : 'Close Tab'}</div>
-      <div class="ws-item has-sub" data-act="close-sub" data-close><span class="mi-ic">${ICONS.layers}</span>Close Multiple Tabs<span class="mi-right">${ICONS.chevronRight}</span></div>`;
-    const close = showDropdown(menu, rect, 240);
-
-    /* Nested "Close tabs" menu, opened on hover with a small grace period so
-       the pointer can cross the gap into it without flickering. It flips to
-       the left when the main menu sits against the right edge of the window. */
-    const submenu = el('div', 'dropdown-menu');
-    let subTimer = null;
-    const closeSub = () => {
-      if (subTimer) { clearTimeout(subTimer); subTimer = null; }
-      if (submenu.parentNode) submenu.remove();
-    };
-    const closeAll = () => {
-      closeSub();
-      close();
-      openDropdownMenus.delete(closeAll);
-    };
-    /* The built-in close registered by showDropdown only removes the main
-       menu; make sure the submenu dies along with it. Keeping this wrapper in
-       openDropdownMenus also lets a later menu (e.g. the collection picker)
-       tear down both. */
-    openDropdownMenus.delete(close);
-    openDropdownMenus.add(closeAll);
-    setTimeout(() => document.addEventListener('click', closeAll, { once: true }), 0);
-
-    submenu.innerHTML = `
-      <div class="ws-item" data-act="sub-above" data-close><span class="mi-ic">${ICONS.arrowUp}</span>Close Tabs Above</div>
-      <div class="ws-item" data-act="sub-below" data-close><span class="mi-ic">${ICONS.arrowDown}</span>Close Tabs Below</div>
-      <div class="ws-item" data-act="sub-others" data-close><span class="mi-ic">${ICONS.ban}</span>Close Other Tabs</div>`;
-    const openSub = () => {
-      if (submenu.parentNode) return;
-      document.body.appendChild(submenu);
-      submenu.style.visibility = 'hidden';
-      submenu.style.top = '0px';
-      submenu.style.left = '0px';
-      const itemRect = menu.querySelector('[data-act=close-sub]').getBoundingClientRect();
-      const sRect = submenu.getBoundingClientRect();
-      let left = itemRect.right + 6;
-      if (left + sRect.width > window.innerWidth - 8) left = itemRect.left - sRect.width - 6;
-      left = Math.max(8, left);
-      let top = Math.min(itemRect.top, window.innerHeight - sRect.height - 8);
-      top = Math.max(8, top);
-      submenu.style.top = top + 'px';
-      submenu.style.left = left + 'px';
-      submenu.style.visibility = 'visible';
-    };
-    const subItem = menu.querySelector('[data-act=close-sub]');
-    subItem.addEventListener('mouseenter', () => { if (subTimer) clearTimeout(subTimer); openSub(); });
-    subItem.addEventListener('mouseleave', () => { subTimer = setTimeout(closeSub, 180); });
-    /* Do not let a click on the submenu trigger dismiss the menu. */
-    subItem.addEventListener('click', (e) => e.stopPropagation());
-    submenu.addEventListener('mouseenter', () => { if (subTimer) clearTimeout(subTimer); });
-    submenu.addEventListener('mouseleave', () => { subTimer = setTimeout(closeSub, 180); });
-
-    menu.querySelector('[data-act=reload]').onclick = async () => { closeAll(); await sendMsg('RELOAD_TAB', { tabId: tab.id }); };
-    const muteBtn = menu.querySelector('[data-act=mute]');
-    ensureTabLiveSync();
-    openTabLive = { tabId: tab.id, el: muteBtn, muted: muted, close: closeAll };
-    muteBtn.onclick = async (e) => {
-      e.stopPropagation(); // keep the menu open so the toggle label can flip
-      await sendMsg('TOGGLE_MUTE_TAB', { tabId: tab.id });
-      await refreshOpenTabs(); renderSidebar();
-      const updated = OPEN_TABS.find(t => t.id === tab.id);
-      const nowMuted = !!(updated && updated.mutedInfo && updated.mutedInfo.muted);
-      muteBtn.innerHTML = `<span class="mi-ic">${nowMuted ? ICONS.unmute : ICONS.mute}</span>${nowMuted ? 'Unmute Tab' : 'Mute Tab'}`;
-    };
-    menu.querySelector('[data-act=addcol]').onclick = (e) => { closeAll(); openTabAddToCollectionMenu(tab, anchorBtn); };
-    menu.querySelector('[data-act=dup]').onclick = async () => { closeAll(); await sendMsg('DUPLICATE_TAB', { tabId: tab.id }); await refreshOpenTabs(); renderSidebar(); };
-    menu.querySelector('[data-act=movewin]').onclick = async () => { closeAll(); await sendMsg('MOVE_TAB_NEW_WINDOW', { tabId: tab.id }); await refreshOpenTabs(); renderSidebar(); };
-    menu.querySelector('[data-act=pin]').onclick = async () => { closeAll(); await sendMsg('TOGGLE_PIN_TAB', { tabId: tab.id, pinned: !pinned }); await refreshOpenTabs(); renderSidebar(); };
-    const unloadBtn = menu.querySelector('[data-act=unload]');
-    if (unloadBtn) unloadBtn.onclick = async () => { closeAll(); await unloadTab(tab); };
-    menu.querySelector('[data-act=details]').onclick = () => { closeAll(); openHistoryDetailsModal({ url: tab.url, title: tab.title || tab.url, favicon: tab.favIconUrl || '' }); };
-    menu.querySelector('[data-act=select]').onclick = () => { closeAll(); toggleTabSelected(tab.id, { metaKey: true }); };
-
-    menu.querySelector('[data-act=close-this]').onclick = async () => {
-      closeAll();
-      if (selThis) {
-        await closeTabIds(Array.from(SELECTED_TABS));
-      } else {
-        await sendMsg('CLOSE_TAB', { tabId: tab.id });
-        await refreshOpenTabs(); await refreshRecentlyClosed();
-        renderSidebar();
-      }
-    };
-    submenu.querySelector('[data-act=sub-above]').onclick = async () => { closeAll(); await closeTabIds(tabIdsAbove(tab)); };
-    submenu.querySelector('[data-act=sub-below]').onclick = async () => { closeAll(); await closeTabIds(tabIdsBelow(tab)); };
-    submenu.querySelector('[data-act=sub-others]').onclick = async () => { closeAll(); await closeTabIds(tabIdsOthers(tab)); };
-  }
-
-  /* Shared "add a URL to a collection" picker — used by both the Open Tabs
-     sidebar and history entries. <info> is { title, url, favicon }. */
+  /* Add a history entry to a collection. <info> is { title, url, favicon }. */
   function openUrlAddToCollectionMenu(info, rect) {
     const cols = collectionsForActiveWS();
     if (!cols.length) { toast('Create a collection first'); return; }
@@ -398,85 +97,13 @@
     });
     showDropdown(menu, rect, 240);
   }
-  function openTabAddToCollectionMenu(tab, anchorBtn) {
-    openUrlAddToCollectionMenu({ title: tab.title, url: tab.url, favicon: tab.favIconUrl }, anchorBtn.getBoundingClientRect());
-  }
-
-  function reopenSession(item) {
-    return async () => {
-      await sendMsg('REOPEN_CLOSED_SESSION', { sessionId: item.sessionId });
-      await refreshOpenTabs();
-      await refreshRecentlyClosed();
-      sidebarShowingClosed = false; // reopening a tab naturally returns you to the tabs view
-      renderSidebar();
-    };
-  }
-
-  /* The sidebar's "history": recently-closed tabs/windows + a per-entry
-     right-click menu (restore / open / copy / add-to-collection / details),
-     plus day-of-week grouping headers. Menu is right-click only — the rows
-     deliberately carry no visible ⋯ button. */
-  function renderRecentlyClosedRows(wrap) {
-    const n = new Date();
-    const todayStart = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
-    let lastKey = null;
-    RECENTLY_CLOSED.forEach(item => {
-      const t = item.closedAt || 0;
-      const key = t >= todayStart ? 'Today' : t >= todayStart - 86400000 ? 'Yesterday' : new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-      if (key !== lastKey) {
-        wrap.appendChild(el('div', 'tab-group-label', escapeHtml(key)));
-        lastKey = key;
-      }
-      const row = el('div', 'tab-row' + (item.isWindow ? ' tab-window-row' : ''));
-      if (item.isWindow) {
-        const favs = (item.tabs || []).slice(0, 4).map(u =>
-          favImg(u.url, u.favIconUrl, 'favicon')
-        ).join('');
-        row.innerHTML = `
-          <span class="window-favicons">${favs}</span>
-          <span class="tab-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>
-          <span class="rc-time">${formatRelTime(item.closedAt)}</span>`;
-      } else {
-        row.innerHTML = `
-          ${favImg(item.url, item.favIconUrl, 'favicon')}
-          <span class="tab-title" title="${escapeHtml(item.url)}">${escapeHtml(item.title || item.url)}</span>
-          <span class="rc-time">${formatRelTime(item.closedAt)}</span>`;
-      }
-      row.addEventListener('click', reopenSession(item));
-      row.addEventListener('contextmenu', (e) => {
-        e.preventDefault(); e.stopPropagation();
-        openRecentlyClosedMenu(item, { left: e.clientX, top: e.clientY, bottom: e.clientY, height: 0, width: 0 });
-      });
-      wrap.appendChild(row);
-    });
-    if (!RECENTLY_CLOSED.length) wrap.appendChild(el('div', 'empty-collection-hint', 'Nothing closed recently'));
-  }
-
-  function openRecentlyClosedMenu(item, rect) {
-    const fav = item.favIconUrl || '';
-    const restoreLabel = item.isWindow ? 'Restore window' : 'Restore tab';
-    const menu = el('div', 'dropdown-menu');
-    menu.innerHTML = `
-      <div class="ws-item" data-act="open"><span class="mi-ic">${ICONS.openAll}</span>${restoreLabel}</div>
-      ${item.url ? `
-        <div class="ws-item" data-act="opennew"><span class="mi-ic">${ICONS.externalWindow}</span>Open in a new tab</div>
-        <div class="ws-item" data-act="copy"><span class="mi-ic">${ICONS.copy}</span>Copy link</div>
-        <div class="ws-item" data-act="addcol"><span class="mi-ic">${ICONS.folderPlus}</span>Add to Collection…</div>
-        <hr>
-        <div class="ws-item" data-act="details"><span class="mi-ic">${ICONS.target}</span>Details<span class="mi-right">${ICONS.chevronRight}</span></div>` : ''}`;
-    const close = showDropdown(menu, rect, 240);
-    menu.querySelector('[data-act=open]').onclick = () => { close(); reopenSession(item)(); };
-    if (item.url) {
-      menu.querySelector('[data-act=opennew]').onclick = () => { close(); sendMsg('OPEN_URL', { url: item.url, forceNewTab: true }); };
-      menu.querySelector('[data-act=copy]').onclick = async () => { close(); if (await copyTextToClipboard(item.url)) toast('Link copied'); else toast("Couldn't copy"); };
-      menu.querySelector('[data-act=addcol]').onclick = (e) => { close(); openUrlAddToCollectionMenu({ title: item.title || item.url, url: item.url, favicon: fav }, { left: e.clientX, top: e.clientY, bottom: e.clientY, height: 0, width: 0 }); };
-      menu.querySelector('[data-act=details]').onclick = () => { close(); openHistoryDetailsModal({ url: item.url, title: item.title || item.url, favicon: fav, lastVisitTime: item.closedAt }); };
-    }
-  }
-
   /* ============ BOARD (widgets) ============ */
   const filterQueryFor = { collections: '', sessions: '' };
   let bmFilter = new Map(); // collectionId -> Set of bookmark ids to show while the filter box is active
+
+  function boardViewVisibleWidgets(all) {
+    return all;
+  }
 
   function renderBoard() {
     $('#view-collections').classList.remove('hidden');
@@ -546,10 +173,8 @@
       board.insertBefore(node, ref);
     });
 
-    boardViewAfterRender(allWidgets);
     restoreFocusState(focus);
     syncLiveCards();
-    syncCpuCards();
     updateBulkBar();
   }
 
@@ -620,18 +245,15 @@
     if (typeof target.setSelectionRange === 'function') target.setSelectionRange(f.start, f.end);
   }
 
-  /* Live widgets (timer / stopwatch / pomodoro) only need a DOM tick while
-     they're actually running. We keep a small list of their cards, rebuilt on
-     each board pass, and reschedule a short tick only while at least one of
-     them is active — so a static dashboard never spends per-frame work. */
+  /* Live widgets (clock) only need a DOM tick while running. */
   let liveCardRefs = [];
   let liveTickTimer = null;
-  const LIVE_TICK_MS = 250;
+  const LIVE_TICK_MS = 30000;
   function syncLiveCards() {
     liveCardRefs = [];
     $$('#board .widget[data-widget-id]').forEach(card => {
       const w = STATE.widgets[card.dataset.widgetId];
-      if (w && (w.type === 'timer' || w.type === 'stopwatch' || w.type === 'pomodoro')) {
+      if (w && w.type === 'clock') {
         liveCardRefs.push({ card, w });
       }
     });
@@ -643,14 +265,11 @@
   }
   function liveTickRunner() {
     liveTickTimer = null;
-    let anyActive = false;
     for (const ref of liveCardRefs) {
       if (!ref.card.isConnected) continue;
-      if (ref.w.type === 'pomodoro') { updatePomodoroNode(ref.card, ref.w); if (ref.w.running) anyActive = true; }
-      else if (ref.w.type === 'timer') { updateTimerNode(ref.card, ref.w); if (ref.w.running) anyActive = true; }
-      else if (ref.w.type === 'stopwatch') { updateStopwatchNode(ref.card, ref.w); if (ref.w.running) anyActive = true; }
+      if (ref.w.type === 'clock') { updateClockNode(ref.card, ref.w.format, ref.w.timezone); }
     }
-    if (anyActive) ensureLiveTick();
+    ensureLiveTick();
   }
 
   function renderBoardSwitcher() {
@@ -713,17 +332,9 @@
     if (w.type === 'notes') return renderNotesWidget(w);
     if (w.type === 'todo') return renderTodoWidget(w);
     if (w.type === 'clock') return renderClockWidget(w);
-    if (w.type === 'search') return renderSearchWidget(w);
-    if (w.type === 'countdown') return renderCountdownWidget(w);
-    if (w.type === 'pomodoro') return renderPomodoroWidget(w);
-    if (w.type === 'timer') return renderTimerWidget(w);
-    if (w.type === 'stopwatch') return renderStopwatchWidget(w);
-    if (w.type === 'weather') return renderWeatherWidget(w);
-    if (w.type === 'rss') return renderRssWidget(w);
     if (w.type === 'topSites') return renderTopSitesWidget(w);
     if (w.type === 'downloads') return renderDownloadsWidget(w);
     if (w.type === 'history') return renderHistoryWidget(w);
-    if (w.type === 'cpu') return renderCpuWidget(w);
     if (w.type === 'plugin') return renderPluginWidget(w); // sandboxed third-party widget (plugins.js)
     return el('div');
   }
@@ -965,7 +576,6 @@
     return { c: Math.min(n, Math.max(1, w.span || 1)), r: Math.min(n, Math.max(1, w.rowSpan || 1)) };
   };
   function sizeMenuItemsHtml(w) {
-    if (activeBoardView() !== 'grid') return '';
     const cur = widgetSizeOf(w);
     return flyoutRowHtml('size', ICONS.maximize, 'Size', `${cur.c} × ${cur.r}`);
   }
@@ -1324,35 +934,6 @@
     });
   }
 
-  /* ---- Search box: submits straight to a search engine ---- */
-  const SEARCH_ENGINE_URLS = {
-    google: 'https://www.google.com/search?q=',
-    duckduckgo: 'https://duckduckgo.com/?q=',
-    bing: 'https://www.bing.com/search?q='
-  };
-  function renderSearchWidget(w) {
-    const engine = w.engine || 'google';
-    const titleHtml = `<span class="widget-title">Search</span>`;
-    const { card, header } = widgetShell(w, ICONS.search, titleHtml);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body search-widget-body');
-    body.innerHTML = `
-      <div class="search-widget-row">
-        <span class="search-widget-ic">${ICONS.search}</span>
-        <input type="text" class="search-widget-input" placeholder="Search ${engine === 'duckduckgo' ? 'DuckDuckGo' : engine === 'bing' ? 'Bing' : 'Google'}…">
-      </div>`;
-    const input = body.querySelector('input');
-    const submit = () => {
-      const q = input.value.trim();
-      if (!q) return;
-      sendMsg('OPEN_URL', { url: (SEARCH_ENGINE_URLS[engine] || SEARCH_ENGINE_URLS.google) + encodeURIComponent(q), forceNewTab: true });
-      input.value = '';
-    };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    card.appendChild(body);
-    return card;
-  }
-
   /* ---- Most visited: chrome.topSites hits the browser's most-visited list.
      Rendered as a normal collection widget (shared bookmark layout, open /
      copy / drag-to-save behavior). ---- */
@@ -1427,141 +1008,6 @@
     return card;
   }
 
-  /* ---- CPU: chrome.system.cpu reports how busy the machine is.
-     Two things make this less trivial than it looks. First, the API is
-     Chrome/ChromeOS only — Firefox has no chrome.system at all — so the widget
-     says so plainly instead of showing a dead card. Second, what it hands back
-     is *cumulative* processor time (total / user / kernel / idle), not a busy
-     percentage, so a single reading says nothing on its own: the widget samples
-     twice and differences the counters, which is also what makes the number
-     settle instead of flickering on every poll. Sampling only runs while a CPU
-     card is actually on the board, so a static dashboard costs nothing. ---- */
-  const CPU_POLL_MS = 1000;
-  const CPU_HIGH_PCT = 85;
-  let cpuCards = [];
-  let cpuTimer = null;
-  let cpuPrev = null;        // previous raw CpuInfo, for the diff
-  let cpuLast = null;        // last computed reading, so a re-render paints instantly
-
-  function cpuSupported() {
-    return typeof chrome !== 'undefined' && !!(chrome.system && chrome.system.cpu && chrome.system.cpu.getInfo);
-  }
-  function readCpuInfo() {
-    return new Promise((resolve) => {
-      const api = chrome.system.cpu;
-      if (!api || !api.getInfo) { resolve(null); return; }
-      let settled = false;
-      const done = (info) => { if (settled) return; settled = true; resolve(info || null); };
-      /* A call that never calls back would otherwise leave the card claiming to
-         read the processors forever. */
-      const bail = setTimeout(() => done(null), CPU_POLL_MS * 2.5);
-      const finish = (info) => { clearTimeout(bail); done(info); };
-      try {
-        // Chrome 91+ returns a promise; older builds are callback-only.
-        const p = api.getInfo();
-        if (p && typeof p.then === 'function') p.then(finish, () => finish(null));
-        else api.getInfo(finish);
-      } catch (e) { finish(null); }
-    });
-  }
-  function cpuBusyBetween(prev, next) {
-    if (!prev || !next) return null;
-    const cores = (next.processors || []).map((p, i) => {
-      const was = (prev.processors || [])[i];
-      if (!was || !was.usage || !p.usage) return 0;
-      const dTotal = (p.usage.total || 0) - (was.usage.total || 0);
-      const dIdle = (p.usage.idle || 0) - (was.usage.idle || 0);
-      if (!(dTotal > 0)) return 0;
-      return Math.max(0, Math.min(1, 1 - (dIdle / dTotal)));
-    });
-    if (!cores.length) return null;
-    return { cores, total: cores.reduce((a, b) => a + b, 0) / cores.length };
-  }
-  function cpuReading() {
-    return readCpuInfo().then((info) => {
-      if (!info) return null;
-      const reading = cpuBusyBetween(cpuPrev, info);
-      cpuPrev = info;
-      if (reading) {
-        reading.numOfProcessors = info.numOfProcessors || reading.cores.length;
-        reading.modelName = info.modelName || '';
-        // Temperatures are reported per thermal zone, and only on ChromeOS.
-        const temps = Array.isArray(info.temperatures) ? info.temperatures.filter(t => typeof t === 'number' && isFinite(t)) : [];
-        reading.tempC = temps.length ? Math.max.apply(null, temps) : null;
-        cpuLast = reading;
-      }
-      return reading;
-    });
-  }
-  function paintCpuCard(card, reading, problem) {
-    const body = card.querySelector('.cpu-body');
-    if (!body) return;
-    if (problem) {
-      body.innerHTML = `<div class="empty-collection-hint">${escapeHtml(problem)}</div>`;
-      return;
-    }
-    if (!reading) {
-      body.innerHTML = `<div class="empty-collection-hint">Reading the processors…</div>`;
-      return;
-    }
-    const pct = Math.round(reading.total * 100);
-    const bits = [];
-    if (reading.numOfProcessors) bits.push(reading.numOfProcessors + (reading.numOfProcessors === 1 ? ' core' : ' cores'));
-    if (reading.tempC != null) bits.push(reading.tempC + '°C');
-    const bars = reading.cores.map((c, i) => {
-      const p = Math.round(c * 100);
-      return `<div class="cpu-bar${p >= CPU_HIGH_PCT ? ' is-high' : ''}" title="Core ${i + 1}: ${p}%"><span class="cpu-bar-fill" style="height:${p}%"></span></div>`;
-    }).join('');
-    body.innerHTML = `
-      <div class="cpu-top">
-        <span class="cpu-pct">${pct}<span class="cpu-unit">%</span></span>
-        <span class="cpu-meta">${escapeHtml(bits.join(' · ') || 'CPU load')}</span>
-      </div>
-      <div class="cpu-bars" role="img" aria-label="Processor load ${pct} percent">${bars}</div>
-      ${reading.modelName ? `<div class="cpu-model" title="${escapeHtml(reading.modelName)}">${escapeHtml(reading.modelName)}</div>` : ''}`;
-  }
-  function ensureCpuPoll() {
-    if (cpuTimer) return;
-    cpuTimer = setInterval(() => {
-      cpuReading().then((reading) => {
-        for (const card of cpuCards) if (card.isConnected) paintCpuCard(card, reading, reading ? null : 'CPU data is unavailable right now');
-      });
-    }, CPU_POLL_MS);
-    /* A percentage needs two readings, and they have to be a poll apart — so the
-      first call here only primes the counters, and the interval produces the
-      first real number. */
-    cpuReading().then(() => {
-      for (const card of cpuCards) if (card.isConnected) paintCpuCard(card, null, null);
-    });
-  }
-  function stopCpuPoll() {
-    if (cpuTimer) { clearInterval(cpuTimer); cpuTimer = null; }
-    cpuPrev = null;   // the counters are meaningless across a long gap
-  }
-  function syncCpuCards() {
-    cpuCards = $$('#board .widget[data-widget-id]').filter(card => {
-      const w = STATE.widgets[card.dataset.widgetId];
-      return w && w.type === 'cpu';
-    });
-    if (cpuCards.length && cpuSupported()) ensureCpuPoll();
-    else stopCpuPoll();
-  }
-  function renderCpuWidget(w) {
-    const { card, header } = widgetShell(w, ICONS.cpu, `<span class="widget-title">CPU</span>`);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body cpu-body');
-    card.appendChild(body);
-    if (!cpuSupported()) {
-      /* Offered on every browser so the widget is discoverable, but Firefox has
-         no system.cpu at all — say so rather than showing a dead gauge. */
-      paintCpuCard(card, null, 'CPU readings need Chrome or ChromeOS — Firefox has no system.cpu API');
-    } else if (cpuLast) {
-      paintCpuCard(card, cpuLast, null);   // repaint with what we already know
-    } else {
-      paintCpuCard(card, null, null);
-    }
-    return card;
-  }
 
   /* ---- Browsing history: chrome.history shows pages visited recently.
      Rows are grouped by day (Today / Yesterday / weekday), show a relative
@@ -1946,540 +1392,15 @@
     reload();
   }
 
-  /* ---- Countdown: days remaining until a date ---- */
-  function renderCountdownWidget(w) {
-    const titleHtml = `<span class="widget-title">${escapeHtml(w.label || 'Countdown')}</span>`;
-    const { card, header } = widgetShell(w, ICONS.hourglass, titleHtml);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body countdown-body');
-    if (!w.targetDate) {
-      body.innerHTML = `<div class="empty-collection-hint">Set a date from this widget's ⋯ menu</div>`;
-    } else {
-      const target = new Date(w.targetDate + 'T00:00:00');
-      const msPerDay = 86400000;
-      const diffDays = Math.ceil((target.setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / msPerDay);
-      let big, small;
-      if (diffDays > 0) { big = String(diffDays); small = diffDays === 1 ? 'day to go' : 'days to go'; }
-      else if (diffDays === 0) { big = 'Today'; small = w.label || ''; }
-      else { big = String(Math.abs(diffDays)); small = Math.abs(diffDays) === 1 ? 'day ago' : 'days ago'; }
-      body.innerHTML = `<div class="countdown-big">${big}</div><div class="countdown-small">${escapeHtml(small)}</div>`;
-    }
-    card.appendChild(body);
-    return card;
-  }
-
-  function openCountdownEditModal(w) {
-    const body = `
-      <h2>Edit countdown</h2>
-      <div class="field"><label>Label</label><input type="text" id="mcd-label" value="${escapeHtml(w.label || '')}"></div>
-      <div class="field"><label>Target date</label><input type="date" id="mcd-date" value="${w.targetDate || ''}"></div>
-      <div class="modal-actions">
-        <button id="mcd-cancel" class="mini-btn">Cancel</button>
-        <button id="mcd-save" class="primary-btn">Save</button>
-      </div>`;
-    openModal(body, () => {
-      $('#mcd-cancel').onclick = closeModal;
-      $('#mcd-save').onclick = async () => {
-        await DB.updateWidget(w.id, { label: $('#mcd-label').value.trim() || 'Countdown', targetDate: $('#mcd-date').value });
-        await reload(); closeModal();
-      };
-    });
-  }
-
-  /* ---- Pomodoro: focus/break timer, driven off a stored end-timestamp so
-     it stays correct across reloads without needing per-second writes ---- */
-  function pomodoroRemaining(w) {
-    if (!w.running || !w.endsAt) return (w.mode === 'focus' ? w.focusMinutes : w.breakMinutes) * 60;
-    return Math.max(0, Math.round((w.endsAt - Date.now()) / 1000));
-  }
-  function renderPomodoroWidget(w) {
-    const titleHtml = `<span class="widget-title">Pomodoro</span>`;
-    const { card, header } = widgetShell(w, ICONS.target, titleHtml);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body pomodoro-body');
-    body.innerHTML = `
-      <div class="pomodoro-mode">${w.mode === 'break' ? 'Break' : 'Focus'}</div>
-      <div class="pomodoro-time" data-pomodoro-time></div>
-      <div class="pomodoro-actions">
-        <button class="mini-btn" data-act="toggle">${w.running ? 'Pause' : 'Start'}</button>
-        <button class="mini-btn" data-act="reset">Reset</button>
-        <button class="mini-btn" data-act="skip">Skip</button>
-      </div>`;
-    body.querySelector('[data-act=toggle]').onclick = async () => {
-      if (w.running) {
-        await DB.updateWidget(w.id, { running: false, endsAt: null });
-      } else {
-        const seconds = pomodoroRemaining(w);
-        await DB.updateWidget(w.id, { running: true, endsAt: Date.now() + seconds * 1000 });
-      }
-      await reload();
-    };
-    body.querySelector('[data-act=reset]').onclick = async () => { await DB.updateWidget(w.id, { running: false, endsAt: null }); await reload(); };
-    body.querySelector('[data-act=skip]').onclick = async () => {
-      await DB.updateWidget(w.id, { mode: w.mode === 'focus' ? 'break' : 'focus', running: false, endsAt: null });
-      await reload();
-    };
-    card.appendChild(body);
-    updatePomodoroNode(card, w);
-    return card;
-  }
-  function formatSeconds(total) {
-    const m = Math.floor(total / 60), s = total % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  function updatePomodoroNode(card, w) {
-    const timeEl = card.querySelector('[data-pomodoro-time]');
-    if (!timeEl) return;
-    const remaining = pomodoroRemaining(w);
-    timeEl.textContent = formatSeconds(remaining);
-    if (w.running && remaining <= 0) {
-      // Time's up — flip mode and stop, so it doesn't silently run negative.
-      DB.updateWidget(w.id, { mode: w.mode === 'focus' ? 'break' : 'focus', running: false, endsAt: null }).then(reload);
-      playChime();
-      notifyPomodoro(w);
-    }
-  }
-  function playChime() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const o = ctx.createOscillator(); const g = ctx.createGain();
-      o.connect(g); g.connect(ctx.destination);
-      o.frequency.value = 660; g.gain.value = 0.08;
-      o.start(); setTimeout(() => { o.stop(); ctx.close(); }, 300);
-    } catch { /* audio not available — silently skip */ }
-  }
-
-  // Browser notification when a pomodoro cycle finishes. Requests permission
-  // lazily (only on first completion) so we never nag the user up front.
-  function notifyPomodoro(w) {
-    try {
-      if (!('Notification' in window)) return;
-      const isBreak = w.mode === 'focus'; // the mode that just finished
-      // Settings → Notifications → Pomodoro
-      const pn = DB.notificationSettings(DB.settingsOf(STATE));
-      if (!pn.pomodoroEnabled) return;
-      if (isBreak ? !pn.pomodoroOnFocusEnd : !pn.pomodoroOnBreakEnd) return;
-      const title = isBreak ? 'Pomodoro complete' : 'Break over';
-      const body = isBreak
-        ? `Time for a ${w.breakMinutes || 5} min break.`
-        : 'Back to focus!';
-      const permission = Notification && typeof Notification.requestPermission === 'function'
-        ? () => Notification.requestPermission()
-        : () => Promise.resolve(Notification.permission);
-      permission().then((p) => {
-        if (p !== 'granted') return;
-        new Notification(title, { body, silent: !pn.pomodoroSound, icon: chrome.runtime.getURL('icons/icon128.png') });
-      });
-    } catch { /* notifications unavailable — silently skip */ }
-  }
-
-  function openPomodoroEditModal(w) {
-    const body = `
-      <h2>Edit Pomodoro durations</h2>
-      <div class="field"><label>Focus minutes</label><input type="number" id="mpo-focus" min="1" max="180" value="${w.focusMinutes || 25}"></div>
-      <div class="field"><label>Break minutes</label><input type="number" id="mpo-break" min="1" max="60" value="${w.breakMinutes || 5}"></div>
-      <div class="modal-actions">
-        <button id="mpo-cancel" class="mini-btn">Cancel</button>
-        <button id="mpo-save" class="primary-btn">Save</button>
-      </div>`;
-    openModal(body, () => {
-      $('#mpo-cancel').onclick = closeModal;
-      $('#mpo-save').onclick = async () => {
-        const focusMinutes = Math.max(1, parseInt($('#mpo-focus').value, 10) || 25);
-        const breakMinutes = Math.max(1, parseInt($('#mpo-break').value, 10) || 5);
-        await DB.updateWidget(w.id, { focusMinutes, breakMinutes, running: false, endsAt: null });
-        await reload(); closeModal();
-      };
-    });
-  }
-
-  function formatMs(ms, showMs) {
-    const pad = (n, l) => String(n).padStart(l, '0');
-    const h = Math.floor(ms / 3600000);
-    const m = Math.floor((ms % 3600000) / 60000);
-    const s = Math.floor((ms % 60000) / 1000);
-    let out = h > 0 ? `${h}:${pad(m, 2)}:${pad(s, 2)}` : `${pad(m, 2)}:${pad(s, 2)}`;
-    if (showMs) out += '.' + pad(Math.floor((ms % 1000) / 10), 2);
-    return out;
-  }
-
-  /* ---- Stopwatch: counts up. Persists accumulated time + a start
-     timestamp (not per-second writes) so it stays right across reloads. ---- */
-  function stopwatchMs(w) {
-    const live = w.running && w.startedAt ? (Date.now() - w.startedAt) : 0;
-    return (w.accumMs || 0) + live;
-  }
-  function renderStopwatchWidget(w) {
-    const titleHtml = `<span class="widget-title">Stopwatch</span>`;
-    const { card, header } = widgetShell(w, ICONS.stopwatch, titleHtml);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body timer-body');
-    body.innerHTML = `
-      <div class="timer-display" data-timer-display></div>
-      <div class="timer-actions">
-        <button class="mini-btn" data-act="toggle">${w.running ? 'Pause' : 'Start'}</button>
-        <button class="mini-btn" data-act="reset">Reset</button>
-      </div>`;
-    body.querySelector('[data-act=toggle]').onclick = async () => {
-      if (w.running) {
-        await DB.updateWidget(w.id, { running: false, accumMs: stopwatchMs(w) });
-      } else {
-        await DB.updateWidget(w.id, { running: true, startedAt: Date.now() });
-      }
-      await reload();
-    };
-    body.querySelector('[data-act=reset]').onclick = async () => {
-      await DB.updateWidget(w.id, { running: false, startedAt: null, accumMs: 0 });
-      await reload();
-    };
-    card.appendChild(body);
-    updateStopwatchNode(card, w);
-    return card;
-  }
-  function updateStopwatchNode(card, w) {
-    const elDisplay = card.querySelector('[data-timer-display]');
-    if (elDisplay) elDisplay.textContent = formatMs(stopwatchMs(w), !!w.showMs);
-  }
-
-  /* ---- Timer: counts down from a set duration. Stores remaining time when
-     paused plus a start timestamp, so it stays correct across reloads and a
-     pause always resumes from the right remaining amount. ---- */
-  function timerRemainingMs(w) {
-    const live = w.running && w.startedAt ? (Date.now() - w.startedAt) : 0;
-    return Math.max(0, (w.remainingMs || 0) - live);
-  }
-  function renderTimerWidget(w) {
-    const titleHtml = `<span class="widget-title">Timer</span>`;
-    const { card, header } = widgetShell(w, ICONS.timer, titleHtml);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body timer-body');
-    body.innerHTML = `
-      <div class="timer-display" data-timer-display></div>
-      <div class="timer-actions">
-        <button class="mini-btn" data-act="toggle">${w.running ? 'Pause' : 'Start'}</button>
-        <button class="mini-btn" data-act="reset">Reset</button>
-      </div>`;
-    body.querySelector('[data-act=toggle]').onclick = async () => {
-      if (w.running) {
-        await DB.updateWidget(w.id, { running: false, remainingMs: timerRemainingMs(w) });
-      } else {
-        await DB.updateWidget(w.id, { running: true, startedAt: Date.now() });
-      }
-      await reload();
-    };
-    body.querySelector('[data-act=reset]').onclick = async () => {
-      await DB.updateWidget(w.id, { running: false, startedAt: null, remainingMs: (w.durationSec || 0) * 1000 });
-      await reload();
-    };
-    card.appendChild(body);
-    updateTimerNode(card, w);
-    return card;
-  }
-  function updateTimerNode(card, w) {
-    const elDisplay = card.querySelector('[data-timer-display]');
-    if (!elDisplay) return;
-    const ms = timerRemainingMs(w);
-    elDisplay.textContent = formatMs(ms, !!w.showMs);
-    if (w.running && ms <= 0) {
-      // Time's up — stop so it doesn't run negative.
-      DB.updateWidget(w.id, { running: false, startedAt: null, remainingMs: 0 }).then(reload);
-      playChime();
-    }
-  }
-  function openTimerEditModal(w) {
-    const body = `
-      <h2>Edit timer</h2>
-      <div class="field"><label>Duration (minutes)</label><div class="search-widget-row timer-duration-row"><input type="number" min="1" max="600" id="mt-duration" class="search-widget-input" value="${Math.max(1, Math.round((w.durationSec || 60) / 60))}"></div></div>
-      <div class="switch-row"><span>Show milliseconds</span><label class="switch"><input type="checkbox" id="mt-ms" ${w.showMs ? 'checked' : ''}><span class="switch-track"><span class="switch-thumb"></span></span></label></div>
-      <div class="modal-actions">
-        <button id="mt-cancel" class="mini-btn">Cancel</button>
-        <button id="mt-save" class="primary-btn">Save</button>
-      </div>`;
-    openModal(body, () => {
-      $('#mt-cancel').onclick = closeModal;
-      $('#mt-save').onclick = async () => {
-        const durationSec = Math.max(1, parseInt($('#mt-duration').value, 10) || 1) * 60;
-        await DB.updateWidget(w.id, {
-          durationSec,
-          remainingMs: durationSec * 1000,
-          showMs: $('#mt-ms').checked,
-          running: false, startedAt: null
-        });
-        await reload(); closeModal();
-      };
-    });
-  }
-  function openStopwatchEditModal(w) {
-    const body = `
-      <h2>Edit stopwatch</h2>
-      <div class="switch-row"><span>Show milliseconds</span><label class="switch"><input type="checkbox" id="ms-ms" ${w.showMs ? 'checked' : ''}><span class="switch-track"><span class="switch-thumb"></span></span></label></div>
-      <div class="modal-actions">
-        <button id="ms-cancel" class="mini-btn">Cancel</button>
-        <button id="ms-save" class="primary-btn">Save</button>
-      </div>`;
-    openModal(body, () => {
-      $('#ms-cancel').onclick = closeModal;
-      $('#ms-save').onclick = async () => {
-        await DB.updateWidget(w.id, { showMs: $('#ms-ms').checked });
-        await reload(); closeModal();
-      };
-    });
-  }
-
-  /* ---- Weather: geocode a city name via Open-Meteo, then fetch current
-     conditions. No API key needed; both endpoints are public + CORS-open. ---- */
-  const WEATHER_CODES = {
-    0: '☀️ Clear', 1: '🌤️ Mostly clear', 2: '⛅ Partly cloudy', 3: '☁️ Overcast',
-    45: '🌫️ Fog', 48: '🌫️ Fog', 51: '🌦️ Drizzle', 53: '🌦️ Drizzle', 55: '🌦️ Drizzle',
-    61: '🌧️ Light rain', 63: '🌧️ Rain', 65: '🌧️ Heavy rain', 71: '🌨️ Light snow',
-    73: '🌨️ Snow', 75: '🌨️ Heavy snow', 80: '🌦️ Showers', 81: '🌦️ Showers', 82: '⛈️ Violent showers',
-    95: '⛈️ Thunderstorm', 96: '⛈️ Thunderstorm', 99: '⛈️ Thunderstorm'
-  };
-  function renderWeatherWidget(w) {
-    const titleHtml = `<span class="widget-title">${escapeHtml(w.label || 'Weather')}</span>`;
-    const { card, header } = widgetShell(w, ICONS.cloudSun, titleHtml);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body weather-body');
-    if (!w.lat || !w.lon) {
-      body.innerHTML = `<div class="empty-collection-hint">Set a location from this widget's ⋯ menu</div>`;
-      card.appendChild(body);
-      return card;
-    }
-    body.innerHTML = `<div class="empty-collection-hint">Loading…</div>`;
-    card.appendChild(body);
-    const units = w.units || DB.settingsOf(STATE).weatherUnits || 'c';
-    fetchWeather(w.lat, w.lon, units).then(data => {
-      if (!data) { body.innerHTML = `<div class="empty-collection-hint">Couldn't load weather</div>`; return; }
-      const desc = WEATHER_CODES[data.weathercode] || '—';
-      const unitLabel = units === 'f' ? '°F' : '°C';
-      body.innerHTML = `<div class="weather-temp">${Math.round(data.temperature)}<span class="weather-unit">${unitLabel}</span></div><div class="weather-desc">${desc}</div>`;
-    });
-    return card;
-  }
-  async function fetchWeather(lat, lon, units) {
-    try {
-      const tempUnit = units === 'f' ? '&temperature_unit=fahrenheit' : '';
-      const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true${tempUnit}`);
-      const json = await res.json();
-      return json.current_weather || null;
-    } catch { return null; }
-  }
-  async function geocodeCity(query) {
-    try {
-      const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1`);
-      const json = await res.json();
-      const first = json.results && json.results[0];
-      if (!first) return null;
-      return { lat: first.latitude, lon: first.longitude, label: [first.name, first.admin1, first.country].filter(Boolean).join(', ') };
-    } catch { return null; }
-  }
-  function openWeatherEditModal(w) {
-    const body = `
-      <h2>Set weather location</h2>
-      <div class="field"><label>City</label><input type="text" id="mwe-city" placeholder="e.g. Beirut" value="${escapeHtml(w.query || '')}"></div>
-      <div class="modal-actions">
-        <button id="mwe-cancel" class="mini-btn">Cancel</button>
-        <button id="mwe-save" class="primary-btn">Save</button>
-      </div>`;
-    openModal(body, () => {
-      $('#mwe-cancel').onclick = closeModal;
-      $('#mwe-city').focus();
-      $('#mwe-save').onclick = async () => {
-        const query = $('#mwe-city').value.trim();
-        if (!query) { toast('Enter a city name'); return; }
-        const geo = await geocodeCity(query);
-        if (!geo) { toast("Couldn't find that location"); return; }
-        await DB.updateWidget(w.id, { query, label: geo.label, lat: geo.lat, lon: geo.lon });
-        await reload(); closeModal();
-      };
-    });
-  }
-
-  /* ---- RSS / Atom feed: fetches on save + on manual refresh, caches the
-     parsed items on the widget itself so the board doesn't need to refetch
-     every render. Arbitrary feed URLs mean arbitrary origins, so this asks
-     for a one-time, scoped permission to just that feed's origin the first
-     time (see manifest optional_host_permissions) rather than requesting
-     broad access up front. ---- */
-  function renderRssWidget(w) {
-    const titleHtml = `<span class="widget-title">${escapeHtml(w.label || 'RSS Feed')}</span>`;
-    const { card, header } = widgetShell(w, ICONS.rss, titleHtml);
-    header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
-    const body = el('div', 'widget-body rss-body');
-    if (!w.feedUrl) {
-      body.innerHTML = `<div class="empty-collection-hint">Set a feed URL from this widget's ⋯ menu</div>`;
-    } else if (!w.items || !w.items.length) {
-      body.innerHTML = `<div class="empty-collection-hint">No items yet — try Refresh from the ⋯ menu</div>`;
-    } else {
-      const list = el('div', 'rss-list');
-      w.items.slice(0, 8).forEach(item => {
-        const row = el('div', 'rss-item');
-        row.innerHTML = `<span class="rss-dot"></span><span class="rss-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>`;
-        row.addEventListener('click', () => sendMsg('OPEN_URL', { url: item.link, forceNewTab: true }));
-        list.appendChild(row);
-      });
-      body.appendChild(list);
-    }
-    card.appendChild(body);
-    return card;
-  }
-
-  function originPatternFor(url) {
-    try { return new URL(url).origin + '/*'; } catch { return null; }
-  }
-  function revokeFeedPermission(url, excludeWidgetId) {
-    // Tidy up when an RSS widget goes away: drop the host-origin grant it
-    // requested, unless another RSS widget still needs the same origin.
-    const pattern = originPatternFor(url);
-    if (!pattern || !chrome.permissions || !chrome.permissions.remove) return;
-    const stillNeeded = Object.values(STATE.widgets || {}).some(o =>
-      o.id !== excludeWidgetId && o.type === 'rss' && o.feedUrl && originPatternFor(o.feedUrl) === pattern);
-    if (stillNeeded) return;
-    try {
-      const p = chrome.permissions.remove({ origins: [pattern] });
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (e) { /* non-fatal */ }
-  }
-  function ensureFeedPermission(url) {
-    // chrome.permissions.request() only works when it's called (essentially)
-    // synchronously in response to a user gesture. The previous version
-    // checked permissions.contains() first and only called request() inside
-    // *that* callback — an extra real async round-trip — which was enough
-    // to lose the click's "transient activation" and made every request
-    // silently fail with granted:false. Calling request() directly, with
-    // nothing async ahead of it, is what actually works.
-    const pattern = originPatternFor(url);
-    if (!pattern || !chrome.permissions) return Promise.resolve(true);
-    return new Promise(resolve => {
-      chrome.permissions.request({ origins: [pattern] }, (granted) => resolve(!!granted));
-    });
-  }
-  async function fetchFeed(url) {
-    try {
-      const res = await fetch(url);
-      const text = await res.text();
-      const doc = new DOMParser().parseFromString(text, 'text/xml');
-      if (doc.querySelector('parsererror')) return null;
-      const rssItems = Array.from(doc.querySelectorAll('item')).map(it => ({
-        title: (it.querySelector('title') && it.querySelector('title').textContent) || 'Untitled',
-        link: (it.querySelector('link') && it.querySelector('link').textContent) || ''
-      }));
-      if (rssItems.length) {
-        const feedTitle = doc.querySelector('channel > title');
-        return { items: rssItems.filter(i => i.link).slice(0, 10), label: feedTitle ? feedTitle.textContent : '' };
-      }
-      const atomEntries = Array.from(doc.querySelectorAll('entry')).map(en => {
-        const linkEl = en.querySelector('link');
-        return {
-          title: (en.querySelector('title') && en.querySelector('title').textContent) || 'Untitled',
-          link: linkEl ? (linkEl.getAttribute('href') || linkEl.textContent || '') : ''
-        };
-      });
-      const feedTitle = doc.querySelector('feed > title');
-      return { items: atomEntries.filter(i => i.link).slice(0, 10), label: feedTitle ? feedTitle.textContent : '' };
-    } catch { return null; }
-  }
-  const rssRefreshing = new Set();
-  async function refreshRssWidget(w, silent) {
-    if (!w.feedUrl) { if (!silent) toast('Set a feed URL first'); return; }
-    if (rssRefreshing.has(w.id)) return;
-    rssRefreshing.add(w.id);
-    try {
-      if (silent) {
-        // Auto-refresh runs outside a user gesture, so chrome.permissions
-        // .request() would fail/no-op — only refresh feeds whose origin was
-        // already granted, and stay quiet about it.
-        const pattern = originPatternFor(w.feedUrl);
-        if (pattern && chrome.permissions) {
-          const granted = await new Promise(res => chrome.permissions.contains({ origins: [pattern] }, res));
-          if (!granted) return;
-        }
-      } else {
-        const ok = await ensureFeedPermission(w.feedUrl);
-        if (!ok) { toast('Permission for that feed was not granted'); return; }
-      }
-      const result = await fetchFeed(w.feedUrl);
-      if (!result) { if (!silent) toast("Couldn't load that feed"); return; }
-      await DB.updateWidget(w.id, { items: result.items, label: w.label || result.label, lastFetched: Date.now() });
-      if (!silent) await reload();
-      if (!silent) toast('Feed refreshed');
-    } finally {
-      rssRefreshing.delete(w.id);
-    }
-  }
-
-  // Periodic auto-refresh for RSS widgets. New items appear in the cached
-  // list on the widget, which renderRssWidget already reads, so this only
-  // needs a full re-render (reload()) when an idle feed actually refreshed.
-  async function runRssAutoRefresh() {
-    const nowTs = Date.now();
-    for (const w of Object.values(STATE.widgets)) {
-      if (w.type !== 'rss' || !w.feedUrl) continue;
-      // The interval is a per-workspace setting: each feed follows the workspace it lives in.
-      const minutes = DB.settingsOf(STATE, w.workspaceId).rssRefreshInterval || 0;
-      if (!(minutes > 0)) continue;
-      const minMs = minutes * 60000;
-      if (w.lastFetched && (nowTs - w.lastFetched) < minMs) continue;
-      const fetchedBefore = w.lastFetched;
-      await refreshRssWidget(w, true);
-      const after = await DB.getState().then(d => d.widgets[w.id]);
-      if (!after) continue;
-      if (after.lastFetched !== fetchedBefore) await reload();
-    }
-  }
-  function openRssEditModal(w) {
-    const body = `
-      <h2>Set RSS/Atom feed</h2>
-      <div class="field"><label>Feed URL</label><input type="url" id="mrs-url" placeholder="https://example.com/feed.xml" value="${escapeHtml(w.feedUrl || '')}"></div>
-      <div class="field"><label>Display name (optional)</label><input type="text" id="mrs-label" placeholder="e.g. Tech News" value="${escapeHtml(w.label || '')}"></div>
-      <div class="modal-actions">
-        <button id="mrs-cancel" class="mini-btn">Cancel</button>
-        <button id="mrs-save" class="primary-btn">Save &amp; fetch</button>
-      </div>`;
-    openModal(body, () => {
-      $('#mrs-cancel').onclick = closeModal;
-      $('#mrs-url').focus();
-      $('#mrs-save').onclick = async () => {
-        const feedUrl = $('#mrs-url').value.trim();
-        if (!feedUrl) { toast('Enter a feed URL'); return; }
-        const customLabel = $('#mrs-label').value.trim();
-        const ok = await ensureFeedPermission(feedUrl);
-        if (!ok) { toast('Permission for that feed was not granted'); return; }
-        const result = await fetchFeed(feedUrl);
-        if (!result) { toast("Couldn't load that feed — check the URL"); return; }
-        await DB.updateWidget(w.id, { feedUrl, label: customLabel || result.label || 'RSS Feed', items: result.items, lastFetched: Date.now() });
-        await reload(); closeModal();
-      };
-    });
-  }
-
   function openGenericWidgetMenu(w, anchorBtn) {
     const rect = anchorBtn.getBoundingClientRect();
     const menu = el('div', 'dropdown-menu');
-    const WIDGET_LABELS = { notes: 'Notes', todo: 'To-Do', clock: 'Clock', search: 'Search', countdown: 'Countdown', pomodoro: 'Pomodoro', timer: 'Timer', stopwatch: 'Stopwatch', weather: 'Weather', rss: 'RSS Feed', topSites: 'Most visited', downloads: 'Downloads', history: 'History' };
+    const WIDGET_LABELS = { notes: 'Notes', todo: 'To-Do', clock: 'Clock', topSites: 'Most visited', downloads: 'Downloads', history: 'History' };
     const wl = WIDGET_LABELS[w.type];
     const removeLabel = wl ? `Delete ${wl} widget` : 'Delete widget';
     let extra = '';
     if (w.type === 'clock') {
       extra = `<div class="ws-item" data-act="fmt"><span class="mi-ic">${ICONS.clock}</span>${(w.format || '24') === '24' ? 'Switch to 12-hour' : 'Switch to 24-hour'}</div><div class="ws-item" data-act="edittz"><span class="mi-ic">${ICONS.globe}</span>Change timezone…</div><hr>`;
-    } else if (w.type === 'search') {
-      const engines = ['google', 'duckduckgo', 'bing'];
-      const labels = { google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing' };
-      extra = `<div class="ws-item-label">Search engine</div>` + engines.map(eng =>
-        `<div class="ws-item" data-engine="${eng}"><span class="mi-ic">${(w.engine || 'google') === eng ? ICONS.check : ''}</span>${labels[eng]}</div>`
-      ).join('') + '<hr>';
-    } else if (w.type === 'countdown') {
-      extra = `<div class="ws-item" data-act="editcountdown"><span class="mi-ic">${ICONS.edit}</span>Edit countdown</div><hr>`;
-    } else if (w.type === 'weather') {
-      extra = `<div class="ws-item" data-act="editweather"><span class="mi-ic">${ICONS.edit}</span>Change location</div><hr>`;
-    } else if (w.type === 'pomodoro') {
-      extra = `<div class="ws-item" data-act="editpomodoro"><span class="mi-ic">${ICONS.edit}</span>Edit durations</div><hr>`;
-    } else if (w.type === 'timer') {
-      extra = `<div class="ws-item" data-act="edittimer"><span class="mi-ic">${ICONS.edit}</span>Edit timer</div><hr>`;
-    } else if (w.type === 'stopwatch') {
-      extra = `<div class="ws-item" data-act="editstopwatch"><span class="mi-ic">${ICONS.edit}</span>Options</div><hr>`;
-    } else if (w.type === 'rss') {
-      extra = `<div class="ws-item" data-act="editrss"><span class="mi-ic">${ICONS.edit}</span>Edit feed</div><div class="ws-item" data-act="refreshrss"><span class="mi-ic">${ICONS.refresh}</span>Refresh now</div><hr>`;
     } else if (w.type === 'downloads' || w.type === 'history') {
       extra = `<div class="ws-item" data-act="refreshlist"><span class="mi-ic">${ICONS.refresh}</span>Refresh list</div><hr>`;
     }
@@ -2493,31 +1414,11 @@
     if (fmtBtn) fmtBtn.onclick = async () => { close(); await DB.updateWidget(w.id, { format: (w.format || '24') === '24' ? '12' : '24' }); await reload(); };
     const editTzBtn = menu.querySelector('[data-act=edittz]');
     if (editTzBtn) editTzBtn.onclick = () => { close(); openClockTzModal(w); };
-    $$('[data-engine]', menu).forEach(item => {
-      item.onclick = async () => { close(); await DB.updateWidget(w.id, { engine: item.dataset.engine }); await reload(); };
-    });
-    const editCountdownBtn = menu.querySelector('[data-act=editcountdown]');
-    if (editCountdownBtn) editCountdownBtn.onclick = () => { close(); openCountdownEditModal(w); };
-    const editWeatherBtn = menu.querySelector('[data-act=editweather]');
-    if (editWeatherBtn) editWeatherBtn.onclick = () => { close(); openWeatherEditModal(w); };
-    const editPomodoroBtn = menu.querySelector('[data-act=editpomodoro]');
-    if (editPomodoroBtn) editPomodoroBtn.onclick = () => { close(); openPomodoroEditModal(w); };
-    const editTimerBtn = menu.querySelector('[data-act=edittimer]');
-    if (editTimerBtn) editTimerBtn.onclick = () => { close(); openTimerEditModal(w); };
-    const editStopwatchBtn = menu.querySelector('[data-act=editstopwatch]');
-    if (editStopwatchBtn) editStopwatchBtn.onclick = () => { close(); openStopwatchEditModal(w); };
-    const editRssBtn = menu.querySelector('[data-act=editrss]');
-    if (editRssBtn) editRssBtn.onclick = () => { close(); openRssEditModal(w); };
-    const refreshRssBtn = menu.querySelector('[data-act=refreshrss]');
-    if (refreshRssBtn) refreshRssBtn.onclick = async () => { close(); await refreshRssWidget(w); };
-    const refreshListBtn = menu.querySelector('[data-act=refreshlist]');
-    if (refreshListBtn) refreshListBtn.onclick = async () => { close(); await reload(); };
     wireSizeMenuItems(menu, w, close);
     wireMoveBoardMenuItem(menu, w, close, rect);
     wireTintMenuItem(menu, w, close);
     menu.querySelector('[data-act=remove]').onclick = async () => {
       close();
-      if (w.type === 'rss' && w.feedUrl) revokeFeedPermission(w.feedUrl, w.id);
       await DB.deleteWidget(w.id);
       await reload();
     };

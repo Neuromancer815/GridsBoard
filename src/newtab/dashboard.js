@@ -22,11 +22,8 @@
   let OPEN_TABS = [];
   let SELECTED = new Set();
   let selectMode = false;
-  let SELECTED_TABS = new Set();
-  let draggedTab = null;
   let bmDropIndicator = null;
   let currentNav = 'collections'; // 'collections' | 'sessions'
-  let sidebarShowingClosed = false; // false = Open Tabs, true = Recently Closed (single toggle, not a tab component)
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -47,8 +44,6 @@
     palette: [MOD_KEY, 'K'],
     paletteAlt: ['/'],
     quickAdd: [MOD_KEY, SHIFT_KEY, 'A'],
-    sidebar: ['T'],
-    compactSidebar: [SHIFT_KEY, 'C'],
     newCollection: ['C'],
     viewMode: ['V'],
     nextBoard: ['B'],
@@ -64,8 +59,6 @@
   const SHORTCUT_HELP = [
     ['Command palette', [SHORTCUTS.palette, SHORTCUTS.paletteAlt]],
     ['New collection', [SHORTCUTS.newCollection]],
-    ['Toggle sidebar', [SHORTCUTS.sidebar]],
-    ['Toggle compact sidebar', [SHORTCUTS.compactSidebar]],
     ['Toggle grid / list view', [SHORTCUTS.viewMode]],
     ['Next board', [SHORTCUTS.nextBoard]],
     ['Previous board', [SHORTCUTS.prevBoard]],
@@ -96,19 +89,14 @@
     node.title = shortcutTitle(label, combos);
     node.setAttribute('aria-keyshortcuts', shortcutAria(combos));
   }
-  function applyShortcutHints(s) {
+  function applyShortcutHints() {
     setShortcutHint('#search-trigger', 'Command palette', [SHORTCUTS.palette, SHORTCUTS.paletteAlt]);
-    setShortcutHint('#sidebar-toggle-btn', 'Toggle sidebar', [SHORTCUTS.sidebar]);
     setShortcutHint('#workspace-btn', 'Switch workspace', [SHORTCUTS.nextWorkspace, SHORTCUTS.prevWorkspace]);
     setShortcutHint('#board-switcher-btn', 'Switch board', [SHORTCUTS.nextBoard, SHORTCUTS.prevBoard]);
     setShortcutHint('#new-collection-btn', 'New collection', [SHORTCUTS.newCollection]);
     setShortcutHint('#shortcuts-btn', 'Keyboard shortcuts', [SHORTCUTS.help]);
     setShortcutHint('#trash-btn', 'Open trash', [SHORTCUTS.trash]);
     setShortcutHint('#settings-btn', 'Settings', [SHORTCUTS.settings]);
-    const compactBtn = $('#sidebar-compact-btn');
-    if (compactBtn) {
-      setShortcutHint('#sidebar-compact-btn', s.sidebarCompact ? 'Exit compact sidebar' : 'Use compact sidebar', [SHORTCUTS.compactSidebar]);
-    }
     setShortcutHint('#settings-close-x', 'Close settings', [SHORTCUTS.escape]);
     setShortcutHint('#shortcuts-close-x', 'Close shortcuts', [SHORTCUTS.escape]);
     setShortcutHint('#trash-close-btn', 'Close trash', [SHORTCUTS.escape]);
@@ -353,7 +341,7 @@
   }
   function widgetsForActiveWS() {
     const bid = activeBoardId();
-    const list = Object.values(STATE.widgets || {}).filter(w => w.boardId === bid);
+    const list = Object.values(STATE.widgets || {}).filter(w => w.boardId === bid && DB.WIDGET_TYPES.includes(w.type));
     // Defensive: a collection-type widget whose collection got deleted
     // some other way shouldn't render or crash the board.
     return list.filter(w => w.type !== 'collection' || STATE.collections[w.collectionId])
@@ -397,21 +385,12 @@
     await Favicons.init(DB.settingsOf(STATE).faviconSource);
     // Previews for bookmarks that are gone (and not restorable from the trash) are dead weight.
     { const trashed = JSON.stringify(STATE.trash || {}); Thumbs.gc(id => !!STATE.bookmarks[id] || trashed.includes(id)); }
-    // The sidebar HTML starts in the open state; settings may pivot it to
-    // compact/collapsed in applySettings(), which would transition from the
-    // open width on first load. Suppress sidebar transitions until the first
-    // fully-rendered frame has painted, and keep the page hidden (applySettings
-    // with reveal=false) so settings and the first board/sidebar render hit the
-    // screen at the same time.
-    document.documentElement.classList.add('boot-no-sidebar-anim');
     injectStaticIcons();
     applySettings(false);
     initPlugins(); // before the first render so frames created by it get observed
     await refreshOpenTabs();
     renderAll();
     document.documentElement.classList.add('theme-ready');
-    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('boot-no-sidebar-anim')));
-    refreshRecentlyClosed().then(() => { if (sidebarShowingClosed) renderSidebar(); });
     wireGlobalEvents();
     const verEl = $('#app-version');
     if (verEl && chrome.runtime && chrome.runtime.getManifest) verEl.textContent = 'v' + (chrome.runtime.getManifest().version || '');
@@ -428,15 +407,10 @@
       if (!$('#settings-overlay').classList.contains('hidden') && !themeBuilder) { renderThemeGrids(); syncSettingsUI(); }
     });
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.type === 'TOGGLE_SIDEBAR_REQUEST') toggleSidebar();
-      // Background pushes this whenever tabs/windows/sessions change, so
-      // the Open Tabs / Recently Closed sidebar is fresh without waiting
-      // for the periodic poll.
+      // Keep command-palette tab results current.
       if (msg && msg.type === 'TABS_CHANGED') {
         (async () => {
           await refreshOpenTabs();
-          if (sidebarShowingClosed) await refreshRecentlyClosed();
-          renderSidebar();
         })();
       }
       // Background pushes this whenever the browser's download list changes,
@@ -455,8 +429,6 @@
       });
     }
     setInterval(updateClockWidgets, 1000 * 30);
-    setInterval(runRssAutoRefresh, 60000);
-    ensureLiveTick();
   }
 
   async function reload() {
@@ -493,7 +465,8 @@
     if (!colId) return;
     const wid = Object.values(STATE.widgets).filter(w => w.type === 'collection' && w.collectionId === colId)[0];
     if (!wid) return;
-    splitSelectWidget(wid.id);
+    if (activeWorkspaceId() !== wid.workspaceId) DB.setActiveWorkspace(wid.workspaceId).then(() => jumpToBoard(wid.boardId));
+    else if (activeBoardId() !== wid.boardId) jumpToBoard(wid.boardId);
     switchNav('collections');
     requestAnimationFrame(() => {
       const card = document.querySelector(`.widget[data-widget-id="${wid.id}"]`);
@@ -509,40 +482,21 @@
     OPEN_TABS = (res && res.tabs) || [];
   }
 
-  let RECENTLY_CLOSED = [];
-  async function refreshRecentlyClosed() {
-    const limit = Number(DB.settingsOf(STATE).recentlyClosedLimit || 0);
-    // A slow/stuck sessions API must never block the sidebar — bail out.
-    // (10s: Firefox can be slow walking a large session backlog, and the
-    // background now always answers, so only a dead background gets dropped.)
-    const res = await Promise.race([
-      sendMsg('GET_RECENTLY_CLOSED', { limit }),
-      new Promise(resolve => setTimeout(() => resolve(null), 10000))
-    ]);
-    RECENTLY_CLOSED = ((res && res.items) || []);
-    if (limit > 0) RECENTLY_CLOSED = RECENTLY_CLOSED.slice(0, limit);
-  }
-
   function renderAll() {
     renderWorkspaceBar();
-    renderSidebar();
     updateTrashBadge();
-    applyBoardView();   // a different board may use a different view
     if (currentNav === 'collections') renderBoard();
     else renderSessionsPage();
   }
 
   /* ============ STATIC ICON INJECTION (buttons whose icon never changes) ============ */
   function injectStaticIcons() {
-    $('#sidebar-toggle-btn').innerHTML = icon('panelLeftClose');
     $('#nav-collections-btn .nav-ic').innerHTML = ICONS.layers;
     $('#nav-sessions-btn .nav-ic').innerHTML = ICONS.briefcase;
     $('#search-trigger .search-ic').innerHTML = ICONS.search;
     $('#shortcuts-btn').innerHTML = icon('keyboard');
     $('#trash-btn').prepend(el('span', 'icon', ICONS.trash));
     $('#settings-btn').innerHTML = icon('settings');
-    $('#sidebar-compact-btn').innerHTML = icon('panelLeftClose', 'sm');
-    $('#sidebar-closed-toggle').innerHTML = icon('rotateCcwClock', 'sm');
     $('#new-collection-btn .btn-ic').innerHTML = ICONS.plus;
     $('#add-widget-btn .btn-ic-sm').innerHTML = ICONS.widget;
     $('#save-window-session-btn .btn-ic').innerHTML = ICONS.save;
@@ -597,25 +551,13 @@
 
   function applySettings(reveal = true) {
     const s = DB.settingsOf(STATE);
-    const switchedWorkspace = appliedWorkspaceId !== null && appliedWorkspaceId !== STATE.meta.activeWorkspaceId;
     appliedWorkspaceId = STATE.meta.activeWorkspaceId;
-    // The sidebar can be collapsed in one workspace and open in the next: jump
-    // straight to the new state instead of sliding there.
-    if (switchedWorkspace) {
-      const root = document.documentElement;
-      root.classList.add('boot-no-sidebar-anim');
-      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('boot-no-sidebar-anim')));
-    }
     applyThemeColors(Themes.resolveTheme(s.themeId, s.lightThemeId, s.darkThemeId, s.customThemes));
     applyToastRegionPrefs();
     const r = document.documentElement.style;
     r.setProperty('--board-cols', String((s.dashboard && s.dashboard.columns) || 4));
     const DENSITY_ROW_MIN = { spacious: '224px', comfortable: '200px', compact: '168px', dense: '150px' };
     r.setProperty('--board-row-min', DENSITY_ROW_MIN[s.density] || '200px');
-    const opacity = (s.tabsList && s.tabsList.dimInactive) ? (((s.tabsList.inactiveOpacity ?? 55)) / 100) : 1;
-    const grayscale = (s.tabsList && s.tabsList.dimInactive && s.tabsList.inactiveGrayscale) ? 'grayscale(85%)' : 'none';
-    r.setProperty('--inactive-tab-opacity', String(opacity));
-    r.setProperty('--inactive-tab-filter', grayscale);
     /* Dense layers on top of Compact: it only has to describe the extra step,
        so the compact block above stays the single source for both. */
     const density = s.density || 'comfortable';
@@ -625,7 +567,6 @@
     ['radius-sharp', 'radius-rounded', 'radius-extra', 'radius-none'].forEach(c => document.documentElement.classList.toggle(c, s.radius === c.slice(7)));
     document.documentElement.classList.toggle('no-borders', s.borders === false);
     document.documentElement.classList.toggle('floating-bars', !!s.floatingBars);
-    applyBoardView();
     document.documentElement.classList.toggle('no-anim', s.animations === false);
     document.documentElement.classList.toggle('no-popup-blur', s.popupBlur === false);
     r.setProperty('--fb-zoom', String(((typeof s.interfaceFontSize === 'number' ? s.interfaceFontSize : 100)) / 100));
@@ -639,30 +580,12 @@
       const elNode = $(selector);
       if (elNode) elNode.classList.toggle('hidden', !visible);
     });
-    $('#sidebar').classList.toggle('collapsed', !!s.sidebarCollapsed);
-    $('#sidebar').classList.toggle('compact', !!s.sidebarCompact);
-    // The sidebar toggle shows the collapse/expand panel icon for the state it
-    // switches INTO: panel-left-close while visible, panel-left-open once fully
-    // collapsed, while the compact toggle uses plain chevrons for the narrow rail.
-    $('#sidebar-toggle-btn').innerHTML = icon(s.sidebarCollapsed ? 'panelLeftOpen' : 'panelLeftClose');
-    $('#sidebar-compact-btn').innerHTML = icon(s.sidebarCompact ? 'chevronRight' : 'chevronLeft', 'sm');
-    $('#sidebar-compact-btn').setAttribute('aria-pressed', String(!!s.sidebarCompact));
-    applyShortcutHints(s);
+    applyShortcutHints();
     // Reveal now that real colors are set — avoids a flash of the light default.
-    // boot() passes false so it can first render the board/sidebar (settings
-    // and content land together, so the sidebar never shows mid-transition).
+    // boot() passes false so settings and the first board render appear together.
     if (reveal) document.documentElement.classList.add('theme-ready');
   }
   /* ============ QUICK TOGGLES ============ */
-  async function toggleSidebar() {
-    const collapsed = !DB.settingsOf(STATE).sidebarCollapsed;
-    await DB.updateSettings({ sidebarCollapsed: collapsed });
-    await reload();
-  }
-  async function toggleSidebarCompact() {
-    await DB.updateSettings({ sidebarCompact: !DB.settingsOf(STATE).sidebarCompact });
-    await reload();
-  }
   async function toggleViewMode() {
     const next = DB.settingsOf(STATE).viewMode === 'grid' ? 'list' : 'grid';
     await DB.updateSettings({ viewMode: next });
@@ -675,8 +598,6 @@
     $('#add-widget-btn').onclick = (e) => openAddWidgetMenu(e.currentTarget);
     $('#board-switcher-btn').onclick = (e) => openBoardSwitcherMenu(e.currentTarget);
     $('#search-trigger').onclick = openPalette;
-    $('#sidebar-toggle-btn').onclick = toggleSidebar;
-    $('#sidebar-compact-btn').onclick = toggleSidebarCompact;
     $('#shortcuts-btn').onclick = openShortcuts;
     $('#shortcuts-close-x').onclick = closeShortcuts;
 
@@ -702,148 +623,11 @@
     document.addEventListener('dragend', () => {
       document.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
       clearBmDropIndicator();
-      $('#open-tabs-list').classList.remove('dragging-open-tab');
-      draggedTab = null;
-    });
-
-    /* Tabs drag-to-reorder + drag-to-pin on the open-tabs list. Dragging always
-       shows the same reorder indicator, wherever the tab lands: within the
-       same pin group it reorders, dragging into the other group pins/unpins
-       *and* still places the tab at the exact drop position. */
-    const rowAfterBoundary = (boundary) => {
-      const next = boundary && boundary.nextElementSibling;
-      return next && next.classList.contains('tab-row') ? next : null;
-    };
-    const rowFor = (el) => {
-      if (!el) return null;
-      const found = OPEN_TABS.find(t => String(t.id) === el.dataset.tabId);
-      return found || null;
-    };
-    const toastErr = (res, prefix) => {
-      if (res && !res.ok && res.error) toast(prefix + ': ' + res.error);
-    };
-
-    const tabsListEl = $('#open-tabs-list');
-    tabsListEl.addEventListener('click', (e) => {
-      if (!SELECTED_TABS.size) return;
-      if (e.target.closest('.tab-row') || e.target.closest('[data-act]')) return;
-      SELECTED_TABS.clear();
-      renderSidebar();
-    });
-    tabsListEl.addEventListener('dragover', (e) => {
-      if (!draggedTab) return;
-      if (e.dataTransfer.types.indexOf('application/x-tdb-tab') === -1) return;
-      if (sidebarShowingClosed) { clearBmDropIndicator(); return; }
-      const dropRow = e.target.closest('.tab-row');
-      const dropBoundary = dropRow ? null : e.target.closest('.tab-group-boundary');
-      if (!dropRow && !dropBoundary) { clearBmDropIndicator(); return; }
-      e.preventDefault();
-      e.stopPropagation();
-      if (dropBoundary) {
-        const bRect = dropBoundary.getBoundingClientRect();
-        const indicator = showDropIndicator({ clientY: bRect.top - 2 }, dropBoundary, 'list');
-        if (indicator) {
-          // Land the bar on the boundary's drop line: the divider itself, or —
-          // for the empty pin slot — 4px above the hairline so the bar does not
-          // read as part of it.
-          const isSlot = dropBoundary.classList.contains('is-pin-slot');
-          indicator.classList.add('at-boundary');
-          indicator.style.setProperty('--drop-shift', `${isSlot ? bRect.height - 6 : bRect.height}px`);
-        }
-      } else if (rowFor(dropRow)) {
-        showDropIndicator(e, dropRow, 'list');
-      } else {
-        clearBmDropIndicator();
-      }
-    });
-
-    /* Same-group reorder: tabs.move() interprets `index` on the strip *after*
-       the moved tab is removed, so lower the target by one when the drag comes
-       from above. */
-    const reorderTab = async (dragged, target, before) => {
-      const from = OPEN_TABS.find(t => t.id === dragged.id);
-      if (!from || !target) return;
-      const dIdx = from.index, tIdx = target.index;
-      const idx = before
-        ? (dIdx < tIdx ? tIdx - 1 : tIdx)
-        : (dIdx < tIdx ? tIdx : tIdx + 1);
-      if (idx === dIdx) return;
-      toastErr(await sendMsg('MOVE_TAB_TO', { tabId: dragged.id, index: idx }), 'Could not reorder tab');
-    };
-
-    /* Cross-group drop: flip the pin state (the browser auto-places it at the
-       pinned/unpinned edge), then move it to the exact drop position. */
-    const pinAndPlace = async (dragged, target, before, wantPin) => {
-      toastErr(await sendMsg('TOGGLE_PIN_TAB', { tabId: dragged.id, pinned: wantPin }), 'Could not ' + (wantPin ? 'pin' : 'unpin') + ' tab');
-      if (!target) return;
-      const tIdx = target.index;
-      const pinnedCount = OPEN_TABS.filter(t => t.pinned).length;
-      // Where the toggle alone lands the tab: pin→after last pinned,
-      // unpin→before first unpinned. Skip the move when that's already the spot.
-      const autoIdx = wantPin ? pinnedCount : pinnedCount - 1;
-      const idx = wantPin ? (before ? tIdx : tIdx + 1) : (before ? tIdx - 1 : tIdx);
-      if (idx === autoIdx) return;
-      toastErr(await sendMsg('MOVE_TAB_TO', { tabId: dragged.id, index: idx }), 'Could not reorder tab');
-    };
-
-    tabsListEl.addEventListener('drop', async (e) => {
-      const tabData = e.dataTransfer.getData('application/x-tdb-tab');
-      if (!tabData || sidebarShowingClosed) return;
-      const dragged = JSON.parse(tabData);
-      const dropRow = e.target.closest('.tab-row');
-      const dropBoundary = dropRow ? null : e.target.closest('.tab-group-boundary');
-      clearBmDropIndicator();
-      if (!dropRow && !dropBoundary) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const refreshAll = async () => { await refreshOpenTabs(); await refreshRecentlyClosed(); renderSidebar(); };
-      if (dropRow) {
-        const target = rowFor(dropRow);
-        if (!target) return;
-        const from = OPEN_TABS.find(t => t.id === dragged.id);
-        const before = getDropIndex(e, dropRow, 'list') !== 'after';
-        if (from && from.pinned === target.pinned) {
-          await reorderTab(dragged, target, before);
-        } else {
-          await pinAndPlace(dragged, target, before, target.pinned);
-        }
-        await refreshAll();
-        return;
-      }
-      // Group boundary: same group → drop at its top; other group →
-      // pin/unpin at that section's edge.
-      const edgeRow = rowAfterBoundary(dropBoundary);
-      const edgeTarget = edgeRow ? rowFor(edgeRow) : null;
-      const from = OPEN_TABS.find(t => t.id === dragged.id);
-      const boundaryIsPinned = dropBoundary.dataset.group === 'pinned';
-      const sameGroup = from && from.pinned === boundaryIsPinned;
-      if (sameGroup) {
-        /* With nothing pinned, the strip above the first unpinned tab is still
-           the pin slot: dropping an unpinned tab there pins it to the very top
-           instead of just reordering. */
-        if (!boundaryIsPinned && !OPEN_TABS.some(t => t.pinned)) {
-          await pinAndPlace(dragged, null, true, true);
-        } else {
-          await reorderTab(dragged, edgeTarget, true);
-        }
-      } else {
-        await pinAndPlace(dragged, edgeTarget, true, boundaryIsPinned);
-      }
-      await refreshAll();
     });
 
     $('#nav-collections-btn').onclick = () => switchNav('collections');
     $('#nav-sessions-btn').onclick = () => switchNav('sessions');
 
-    $('#sidebar-closed-toggle').onclick = () => {
-      if (sidebarShowingClosed) {
-        sidebarShowingClosed = false;
-        renderSidebar();
-      } else {
-        sidebarShowingClosed = true;
-        refreshRecentlyClosed().then(() => renderSidebar());
-      }
-    };
     $('#save-window-session-btn').onclick = saveWindowSession;
     $('#save-all-session-btn').onclick = saveAllWindowsSession;
 
@@ -907,7 +691,6 @@
         hideOverlay('#trash-overlay');
         hideOverlay('#shortcuts-overlay');
         if (SELECTED.size) { SELECTED.clear(); selectMode = false; renderBoard(); }
-        if (SELECTED_TABS.size) { SELECTED_TABS.clear(); renderSidebar(); }
         // Escape also leaves any text field that still has focus (filter boxes,
         // add-item inputs, notes) so single-key shortcuts work again.
         { const ae = document.activeElement; if (ae && ae !== document.body && ae.matches && ae.matches('input:not([type=checkbox]):not([type=radio]), textarea')) ae.blur(); }
@@ -929,10 +712,8 @@
       }
       if (overlayOpen) return;
 
-      if (e.shiftKey && k === 'c') { toggleSidebarCompact(); return; }
       if (!e.shiftKey && k === 'c') openCollectionModal();
       else if (!e.shiftKey && k === 'v') toggleViewMode();
-      else if (!e.shiftKey && k === 't') toggleSidebar();
       else if (!e.shiftKey && k === 's') openSettings();
       else if (k === '/') openPalette();
       else if (k === '?') openShortcuts();
@@ -944,11 +725,10 @@
 
     // No polling intervals: the background pushes TABS_CHANGED on every
     // tab/window/session event and DOWNLOADS_CHANGED when the browser's
-    // download list changes, so the sidebar and downloads widget stay live
+    // download list changes, so palette results and downloads stay live
     // without timers.
 
     wireSettingsPanel();
-    wireBoardViews();
   }
 
   async function quickAddCurrentTab() {

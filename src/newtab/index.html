@@ -12,7 +12,6 @@
 
 <header class="topbar">
   <div class="topbar-left">
-    <button id="sidebar-toggle-btn" class="icon-btn" title="Toggle sidebar (T)"></button>
     <button id="workspace-btn" class="workspace-btn" title="Switch workspace (W / Shift+W)">
       <span id="workspace-name">Personal</span>
       <span class="chev-ic"></span>
@@ -47,14 +46,6 @@
 </header>
 
 <div class="app-body">
-  <aside class="sidebar" id="sidebar">
-    <div class="sidebar-heading">
-      <button id="sidebar-compact-btn" class="icon-btn small" title="Use compact sidebar (Shift+C)" aria-label="Use compact sidebar" aria-pressed="false"></button>
-      <span class="sidebar-heading-title" id="sidebar-heading-title" aria-live="polite">Open tabs</span>
-      <button id="sidebar-closed-toggle" class="icon-btn small" title="Show recently closed" aria-label="Show recently closed" aria-pressed="false"></button>
-    </div>
-    <div id="open-tabs-list" class="open-tabs-list"></div>
-  </aside>
     <main class="main" id="main">
 
     <!-- Collections view -->
@@ -73,15 +64,8 @@
           <button id="bulk-delete-btn" class="mini-btn danger">Delete</button>
           <button id="bulk-clear-btn" class="mini-btn" title="Cancel selection (Esc)" aria-keyshortcuts="Escape">Cancel</button>
         </div>
-        <div class="toolbar-end">
-          <button id="canvas-tidy-btn" class="mini-btn hidden" title="Re-pack every widget on the snap grid">Auto-arrange</button>
-          <div class="segmented seg-compact" id="board-view-toggle" role="group" aria-label="Board view"></div>
-        </div>
       </div>
-      <div class="collections-split">
-        <nav id="pane-list" class="pane-list" aria-label="Collections list"></nav>
-        <div id="board" class="board"></div>
-      </div>
+      <div id="board" class="board"></div>
     </div>
 
     <!-- Sessions view -->
@@ -176,7 +160,7 @@
             </div>
             <div class="settings-row">
               <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Floating bars</span><span class="switch-desc">Lift the top bar and sidebar off the edges into their own panels, with a gap around them.</span></span>
+                <span class="switch-text"><span class="switch-title">Floating bars</span><span class="switch-desc">Lift the top bar off the edges into its own panel, with a gap around it.</span></span>
                 <label class="switch"><input type="checkbox" id="setting-floating-bars"><span class="switch-track"><span class="switch-thumb"></span></span></label>
               </div>
               <div class="switch-row">
@@ -279,18 +263,8 @@
         <div class="settings-panel" id="panel-board">
           <div class="settings-group">
             <div class="settings-group-head">
-              <h3>Board view</h3>
-              <p>Every board can have its own view. Pick one here or with the switcher above the board.</p>
-            </div>
-            <div class="settings-row">
-              <label>Default view</label>
-              <div class="segmented" id="boardview-toggle"></div>
-              <div class="hint-text">Used by every board that doesn't pick its own.</div>
-            </div>
-            <div class="settings-row">
-              <label>This board <span class="settings-sub" id="boardview-this-name"></span></label>
-              <div class="segmented" id="boardview-this-toggle"></div>
-              <div class="hint-text" id="boardview-hint"></div>
+              <h3>Board layout</h3>
+              <p>Widgets snap to a resizable grid.</p>
             </div>
             <div class="settings-row" id="row-board-cols">
               <label>Board width</label>
@@ -338,76 +312,6 @@
                 <span class="switch-text"><span class="switch-title">Trash button</span><span class="switch-desc">The trash button in the header.</span></span>
                 <label class="switch"><input type="checkbox" id="setting-show-trash-button"><span class="switch-track"><span class="switch-thumb"></span></span></label>
               </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-head">
-              <h3>Sidebar</h3>
-              <p>How the open-tabs rail looks and behaves.</p>
-            </div>
-            <div class="settings-row">
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Start collapsed</span><span class="switch-desc">Keep the sidebar hidden until you open it.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-sidebar-collapsed"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Compact (icons only)</span><span class="switch-desc">Show favicons only, with no tab titles or row actions.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-sidebar-compact"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-head">
-              <h3>Open Tabs list</h3>
-              <p>How open tabs are shown in the sidebar.</p>
-            </div>
-            <div class="settings-row">
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Show tab audio controls</span><span class="switch-desc">Show mute controls for audible or muted tabs.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-show-tab-audio"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Group pinned tabs at the top</span><span class="switch-desc">Separate pinned tabs from the rest with a divider.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-group-pinned"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Dim unloaded tabs</span><span class="switch-desc">Gray out tabs freed from memory.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-dim-inactive"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Desaturate unloaded tabs</span><span class="switch-desc">Fully grayscale discarded tabs.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-inactive-grayscale"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="hint-text">A tab counts as "unloaded" once Chrome (or you, from a tab's ⋯ menu → Unload this tab) frees its memory — refocusing it reloads it automatically.</div>
-            </div>
-            <div class="settings-row">
-              <label>Dim level</label>
-              <div class="segmented" id="inactiveopacity-toggle">
-                <button data-val="35">Faint</button>
-                <button data-val="55">Dim</button>
-                <button data-val="75">Subtle</button>
-                <button data-val="100">Off</button>
-              </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-head">
-              <h3>Recently closed</h3>
-              <p>How much closed-tab history the sidebar keeps.</p>
-            </div>
-            <div class="settings-row">
-              <label for="recently-closed-custom">Recently closed tabs shown</label>
-              <div class="count-picker">
-                <div class="segmented" id="recently-closed-limit">
-                  <button data-val="0">All</button>
-                  <button data-val="5">5</button>
-                  <button data-val="10">10</button>
-                  <button data-val="20">20</button>
-                  <button data-val="40">40</button>
-                </div>
-                <input type="number" id="recently-closed-custom" min="0" max="500" step="1" aria-label="Custom recently closed count">
-              </div>
-              <div class="hint-text">How many recently-closed tabs appear in the sidebar. Type any number to set a custom amount.</div>
             </div>
           </div>
         </div>
@@ -462,7 +366,7 @@
                 <button data-val="duckduckgo">DuckDuckGo</button>
                 <button data-val="bing">Bing</button>
               </div>
-              <div class="hint-text">"tb weather today" in the address bar and the Search the web command use this engine. New Search widgets start on it too.</div>
+              <div class="hint-text">Address-bar queries and the Search the web command use this engine.</div>
             </div>
           </div>
           <div class="settings-group">
@@ -538,37 +442,6 @@
               <div class="segmented" id="widget-clock-format">
                 <button data-val="24">24-hour</button>
                 <button data-val="12">12-hour</button>
-              </div>
-            </div>
-            <div class="settings-row">
-              <label>Weather units</label>
-              <div class="segmented" id="widget-weather-units">
-                <button data-val="c">°C</button>
-                <button data-val="f">°F</button>
-              </div>
-            </div>
-            <div class="settings-row">
-              <label>Pomodoro focus / break (min)</label>
-              <div class="count-picker count-picker-split">
-                <input type="number" id="widget-pomodoro-focus" min="1" max="180" step="1" aria-label="Focus minutes">
-                <span class="chip-sep">/</span>
-                <input type="number" id="widget-pomodoro-break" min="1" max="60" step="1" aria-label="Break minutes">
-              </div>
-            </div>
-            <div class="settings-row">
-              <label for="widget-countdown-days">Countdown default (days)</label>
-              <div class="count-picker count-picker-single">
-                <input type="number" id="widget-countdown-days" min="1" max="365" step="1" aria-label="Countdown days">
-              </div>
-              <div class="hint-text">New Countdown widgets start this many days out from today.</div>
-            </div>
-            <div class="settings-row">
-              <label>RSS auto-refresh</label>
-              <div class="segmented" id="widget-rss-refresh">
-                <button data-val="0">Off</button>
-                <button data-val="15">15 m</button>
-                <button data-val="30">30 m</button>
-                <button data-val="60">60 m</button>
               </div>
             </div>
           </div>
@@ -701,30 +574,6 @@
                 <div class="switch-desc" id="notif-browser-note">Sends a test system notification with your current settings.</div>
               </div>
               <button id="notif-test-browser" class="mini-btn">Send test</button>
-            </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-head">
-              <h3>Pomodoro</h3>
-              <p>System notifications when a Pomodoro widget finishes a focus session or a break. The browser asks for permission the first time one fires.</p>
-            </div>
-            <div class="settings-row">
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Pomodoro notifications</span><span class="switch-desc">Master switch for notifications from Pomodoro widgets.</span></span>
-                <label class="switch"><input type="checkbox" id="notif-pomo-enabled"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">When a focus session ends</span><span class="switch-desc">Tell me it's time for a break.</span></span>
-                <label class="switch"><input type="checkbox" id="notif-pomo-focus"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">When a break ends</span><span class="switch-desc">Tell me it's time to get back to focus.</span></span>
-                <label class="switch"><input type="checkbox" id="notif-pomo-break"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Play a sound</span><span class="switch-desc">Off = deliver Pomodoro notifications silently.</span></span>
-                <label class="switch"><input type="checkbox" id="notif-pomo-sound"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
             </div>
           </div>
           <div class="settings-group">
@@ -870,7 +719,6 @@
 <script src="widgets.js"></script>
 <script src="plugins.js"></script>
 <script src="bookmarks.js"></script>
-<script src="board-views.js"></script>
 <script src="palette.js"></script>
 <script src="theme-builder.js"></script>
 <script src="settings.js"></script>

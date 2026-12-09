@@ -29,11 +29,7 @@
     'notif-toast-group': 'toastGroupDuplicates',
     'notif-browser-enabled': 'browserEnabled',
     'notif-browser-selection': 'browserSelectionSaved',
-    'notif-browser-silent': 'browserSilent',
-    'notif-pomo-enabled': 'pomodoroEnabled',
-    'notif-pomo-focus': 'pomodoroOnFocusEnd',
-    'notif-pomo-break': 'pomodoroOnBreakEnd',
-    'notif-pomo-sound': 'pomodoroSound'
+    'notif-browser-silent': 'browserSilent'
   };
   async function saveNotificationSetting(key, value) {
     await DB.updateSettings({ notifications: { [key]: value } });
@@ -79,7 +75,6 @@
     // Sub-options are meaningless while their master switch is off.
     const dim = (ids, on) => ids.forEach(id => { const r = $('#' + id) && $('#' + id).closest('.switch-row'); if (r) r.style.opacity = on ? '' : '.5'; });
     dim(['notif-browser-selection', 'notif-browser-silent'], n.browserEnabled);
-    dim(['notif-pomo-focus', 'notif-pomo-break', 'notif-pomo-sound'], n.pomodoroEnabled);
   }
 
   function openSettingsTab(tab) {
@@ -160,8 +155,6 @@
 
     $$('#viewmode-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ viewMode: b.dataset.val }); await reload(); syncSettingsUI(); });
     $$('#boardcols-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ dashboard: { columns: parseInt(b.dataset.val, 10) } }); await reload(); syncSettingsUI(); });
-    $('#setting-sidebar-collapsed').onchange = async (e) => { await DB.updateSettings({ sidebarCollapsed: e.target.checked }); await reload(); };
-    $('#setting-sidebar-compact').onchange = async (e) => { await DB.updateSettings({ sidebarCompact: e.target.checked }); await reload(); };
 
     $('#setting-confirm-delete').onchange = async (e) => { await DB.updateSettings({ confirmDelete: e.target.checked }); await reload(); };
     $('#setting-open-in-new-tab').onchange = async (e) => { await DB.updateSettings({ openBookmarksInNewTab: e.target.checked }); await reload(); };
@@ -176,11 +169,6 @@
     };
     $('#setting-show-previews').onchange = async (e) => { await DB.updateSettings({ showPreviews: e.target.checked }); await reload(); };
     wireNotificationSettings();
-    $('#setting-show-tab-audio').onchange = async (e) => { await DB.updateSettings({ tabsList: { showTabAudio: e.target.checked } }); await reload(); };
-    $('#setting-group-pinned').onchange = async (e) => { await DB.updateSettings({ tabsList: { groupPinned: e.target.checked } }); await reload(); };
-    $('#setting-dim-inactive').onchange = async (e) => { await DB.updateSettings({ tabsList: { dimInactive: e.target.checked } }); await reload(); };
-    $('#setting-inactive-grayscale').onchange = async (e) => { await DB.updateSettings({ tabsList: { inactiveGrayscale: e.target.checked } }); await reload(); };
-    $$('#inactiveopacity-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ tabsList: { inactiveOpacity: parseInt(b.dataset.val, 10) } }); await reload(); syncSettingsUI(); });
 
     $('#setting-show-topbar-search').onchange = async (e) => { await DB.updateSettings({ showTopbarSearch: e.target.checked }); await reload(); };
     $('#setting-show-shortcuts-button').onchange = async (e) => { await DB.updateSettings({ showShortcutsButton: e.target.checked }); await reload(); };
@@ -192,24 +180,9 @@
     });
 
     $$('#widget-clock-format button').forEach(b => b.onclick = async () => { await DB.updateSettings({ clockFormat: b.dataset.val }); await reload(); syncSettingsUI(); });
-    $$('#widget-weather-units button').forEach(b => b.onclick = async () => { await DB.updateSettings({ weatherUnits: b.dataset.val }); await reload(); syncSettingsUI(); });
-    $('#widget-pomodoro-focus').onchange = async (e) => {
-      const v = parseInt(e.target.value, 10);
-      if (v >= 1 && v <= 180) { await DB.updateSettings({ pomodoroFocus: v }); await reload(); } else syncSettingsUI();
-    };
-    $('#widget-pomodoro-break').onchange = async (e) => {
-      const v = parseInt(e.target.value, 10);
-      if (v >= 1 && v <= 60) { await DB.updateSettings({ pomodoroBreak: v }); await reload(); } else syncSettingsUI();
-    };
-    $('#widget-countdown-days').onchange = async (e) => {
-      const v = parseInt(e.target.value, 10);
-      if (v >= 1 && v <= 365) { await DB.updateSettings({ countdownDays: v }); await reload(); } else syncSettingsUI();
-    };
-    $$('#widget-rss-refresh button').forEach(b => b.onclick = async () => { await DB.updateSettings({ rssRefreshInterval: parseInt(b.dataset.val, 10) }); await reload(); syncSettingsUI(); });
 
     $('#setting-confirm-restore-session').onchange = async (e) => { await DB.updateSettings({ confirmRestoreSession: e.target.checked }); await reload(); };
 
-    $$('#recently-closed-limit button').forEach(b => b.onclick = async () => { await DB.updateSettings({ recentlyClosedLimit: parseInt(b.dataset.val, 10) }); await reload(); syncSettingsUI(); });
     $$('#trash-retention button').forEach(b => b.onclick = async () => { await DB.updateSettings({ trashRetentionDays: parseInt(b.dataset.val, 10) }); await reload(); syncSettingsUI(); });
 
     $('#setting-history-times').onchange = async (e) => { await DB.updateSettings({ historyShowTimes: e.target.checked }); await reload(); };
@@ -222,10 +195,6 @@
     $$('#top-sites-count-custom').forEach(inp => inp.onchange = async (e) => {
       const v = parseInt(e.target.value, 10);
       if (!isNaN(v) && v >= 1 && v <= 200) { await DB.updateSettings({ topSitesCount: v }); await reload(); } else syncSettingsUI();
-    });
-    $$('#recently-closed-custom').forEach(inp => inp.onchange = async (e) => {
-      const v = parseInt(e.target.value, 10);
-      if (!isNaN(v) && v >= 0 && v <= 500) { await DB.updateSettings({ recentlyClosedLimit: v }); await reload(); } else syncSettingsUI();
     });
 
     $('#settings-workspace').onchange = async (e) => {
@@ -625,14 +594,11 @@
     $$('#radius-toggle button').forEach(b => b.classList.toggle('active', b.dataset.val === (s.radius || 'default')));
     $('#setting-borders').checked = s.borders !== false;
     $('#setting-floating-bars').checked = !!s.floatingBars;
-    syncBoardViewUI();
     $('#setting-animations').checked = s.animations !== false;
     $('#setting-popup-blur').checked = s.popupBlur !== false;
 
     $$('#viewmode-toggle button').forEach(b => b.classList.toggle('active', b.dataset.val === s.viewMode));
     $$('#boardcols-toggle button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === ((s.dashboard && s.dashboard.columns) || 4)));
-    $('#setting-sidebar-collapsed').checked = !!s.sidebarCollapsed;
-    $('#setting-sidebar-compact').checked = !!s.sidebarCompact;
 
     $('#setting-confirm-delete').checked = s.confirmDelete !== false;
     $('#setting-open-in-new-tab').checked = !!s.openBookmarksInNewTab;
@@ -659,12 +625,6 @@
           info.textContent = parts.length ? `Cached: ${parts.join(' · ')}. Works offline; clear it if something looks stale.` : 'Icons and previews are cached after they first load.';
         });
       } }
-    const tl = s.tabsList || {};
-    $('#setting-show-tab-audio').checked = tl.showTabAudio !== false;
-    $('#setting-group-pinned').checked = tl.groupPinned !== false;
-    $('#setting-dim-inactive').checked = tl.dimInactive !== false;
-    $('#setting-inactive-grayscale').checked = tl.inactiveGrayscale !== false;
-    $$('#inactiveopacity-toggle button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (tl.inactiveOpacity ?? 55)));
 
     $('#setting-show-topbar-search').checked = s.showTopbarSearch !== false;
     $('#setting-show-shortcuts-button').checked = s.showShortcutsButton !== false;
@@ -683,16 +643,9 @@
     }
 
     $$('#widget-clock-format button').forEach(b => b.classList.toggle('active', b.dataset.val === (s.clockFormat || '24')));
-    $$('#widget-weather-units button').forEach(b => b.classList.toggle('active', b.dataset.val === (s.weatherUnits || 'c')));
-    $('#widget-pomodoro-focus').value = s.pomodoroFocus || 25;
-    $('#widget-pomodoro-break').value = s.pomodoroBreak || 5;
-    $('#widget-countdown-days').value = s.countdownDays || 7;
-    $$('#widget-rss-refresh button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (s.rssRefreshInterval || 0)));
 
     $('#setting-confirm-restore-session').checked = s.confirmRestoreSession === true;
 
-    $$('#recently-closed-limit button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (s.recentlyClosedLimit ?? 20)));
-    $$('#recently-closed-custom').forEach(inp => inp.value = (s.recentlyClosedLimit ?? 20));
     $$('#trash-retention button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (s.trashRetentionDays || 0)));
     $('#setting-history-times').checked = s.historyShowTimes !== false;
     $$('#history-count button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (s.historyCount || 10)));

@@ -21,7 +21,6 @@ const DEFAULT_COLLECTION_COLORS = (typeof self !== 'undefined' && self.Themes) ?
 /* Notification preferences (Settings → Notifications). Three channels:
    - toast*:   the in-app toasts shown in the dashboard
    - browser*: system notifications raised by the background script
-   - pomodoro*: system notifications when a Pomodoro widget cycle ends
    Stored as settings.notifications; always read through notificationSettings()
    so installs / backups that predate these keys still get these defaults. */
 const NOTIFICATION_DEFAULTS = {
@@ -38,10 +37,6 @@ const NOTIFICATION_DEFAULTS = {
   browserSelectionSaved: true,  //   ...when highlighted text is saved from the context menu
   browserTimeout: 0,            // seconds before auto-clear; 0 = browser default, -1 = stay until dismissed (Chrome only)
   browserSilent: false,         // no sound
-  pomodoroEnabled: true,        // system notification when a Pomodoro focus/break ends
-  pomodoroOnFocusEnd: true,
-  pomodoroOnBreakEnd: true,
-  pomodoroSound: true
 };
 function notificationSettings(settings) {
   return Object.assign({}, NOTIFICATION_DEFAULTS, (settings && settings.notifications) || {});
@@ -193,7 +188,7 @@ async function moveWidgetTo(id, row, col) {
 
 /* ---------- Settings: one set per workspace ----------
 
-   Every workspace owns its own settings (theme, density, board width, sidebar,
+   Every workspace owns its own settings (theme, density, board width,
    widget defaults, notifications…), stored on the workspace record itself as
    `workspaces[id].settings`. Switching workspace switches the whole look and
    behavior; a backup carries them because they live inside the workspace rows.
@@ -233,25 +228,17 @@ function defaultWorkspaceSettings() {
     radius: 'default',         // shape scale: sharp | default | rounded
     searchEngine: 'google',    // fallback engine for address-bar + palette web search
     viewMode: 'grid',          // grid | list — bookmark tiles vs rows *inside* a collection widget
-    sidebarCollapsed: false,
-    sidebarCompact: false,     // icon-only sidebar: favicons only, no titles
     confirmDelete: true,
     faviconSource: 'google',   // google | duckduckgo | none
     animations: true,
     borders: true,              // show 1px outlines around cards, buttons, and inputs
-    floatingBars: false,        // lift the top bar and sidebar off the edges as separate floating panels, with a gap around them
-    boardMode: 'grid',         // how the board is shown: grid (snap to columns) | canvas (free-form, snap-to-grid) | split (collections list + one collection)
+    floatingBars: false,        // lift the top bar off the edges as a separate floating panel, with a gap around it
     popupBlur: true,            // blur the page behind modals, the palette, and settings
     openBookmarksInNewTab: false, // false = open bookmarks in the current tab, true = open in a new tab
     lightThemeId: DEFAULT_LIGHT_THEME_ID, // used when themeId is 'auto' and the OS is in light mode
     darkThemeId: DEFAULT_DARK_THEME_ID,   // used when themeId is 'auto' and the OS is in dark mode
     clockFormat: '24',         // '12' | '24' — default for new Clock widgets
-    weatherUnits: 'c',         // 'c' | 'f' — default for new Weather widgets
-    pomodoroFocus: 25,         // default focus minutes for new Pomodoro widgets
-    pomodoroBreak: 5,          // default break minutes for new Pomodoro widgets
-    countdownDays: 7,          // default target (days out) for new Countdown widgets
-    rssRefreshInterval: 0,     // minutes between automatic RSS refreshes; 0 = manual only
-    recentlyClosedLimit: 20,   // how many recently-closed tabs the sidebar shows
+    recentlyClosedLimit: 20,   // legacy setting, kept for backup compatibility
     historyShowTimes: true,    // show a relative visit time on History widget entries
     historyCount: 10,          // how many entries each History widget lists
     topSitesCount: 12,         // how many top sites each Most visited collection syncs
@@ -266,20 +253,13 @@ function defaultWorkspaceSettings() {
     dashboard: {
       columns: 4               // board width in columns (3–6); each widget spans 1–N of these
     },
-    tabsList: {
-      groupPinned: true,       // show pinned open tabs in their own group above the rest
-      showTabAudio: true,      // show mute controls for audible or muted tabs
-      dimInactive: true,       // fade + desaturate tabs that aren't the focused one
-      inactiveOpacity: 55,     // percent
-      inactiveGrayscale: true
-    }
   };
 }
 
 function isPlainObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 function cloneJSON(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 
-/* defaults ⊕ own, merging the nested groups (dashboard, tabsList, notifications)
+/* defaults ⊕ own, merging the nested groups (dashboard, notifications)
    one level deep so a workspace that only stored { dashboard: { columns: 5 } }
    still resolves every other dashboard key. */
 function mergeSettingGroups(base, own) {
@@ -340,17 +320,14 @@ const SETTING_ENUMS = {
   radius: ['sharp', 'default', 'rounded', 'extra', 'none'],
   searchEngine: ['google', 'duckduckgo', 'bing'],
   viewMode: ['grid', 'list'],
-  boardMode: ['grid', 'canvas', 'split'],
   faviconSource: ['google', 'duckduckgo', 'none'],
-  clockFormat: ['12', '24'],
-  weatherUnits: ['c', 'f']
+  clockFormat: ['12', '24']
 };
 const SETTING_RANGES = {
-  pomodoroFocus: [1, 180], pomodoroBreak: [1, 60], countdownDays: [1, 365],
-  rssRefreshInterval: [0, 1440], recentlyClosedLimit: [0, 500],
+  recentlyClosedLimit: [0, 500],
   historyCount: [1, 200], topSitesCount: [1, 200], interfaceFontSize: [80, 150]
 };
-const GROUP_RANGES = { dashboard: { columns: [3, 6] }, tabsList: { inactiveOpacity: [0, 100] } };
+const GROUP_RANGES = { dashboard: { columns: [3, 6] } };
 const NOTIFICATION_ENUMS = {
   toastLevel: ['all', 'important', 'errors', 'off'],
   toastPosition: ['bottom-right', 'bottom-left', 'bottom-center', 'top-right', 'top-left', 'top-center'],
@@ -388,7 +365,6 @@ function sanitizeWorkspaceSettings(raw) {
   const out = {};
   if (!isPlainObject(raw)) return out;
   const defs = defaultWorkspaceSettings();
-  if (raw.layout === 'explorer' && !('boardMode' in raw)) raw = { ...raw, boardMode: 'split' };   // short-lived 'layout' setting
   for (const [key, def] of Object.entries(defs)) {
     if (!(key in raw)) continue;
     const value = raw[key];
@@ -1088,6 +1064,7 @@ async function softDeleteBookmarks(ids) {
 }
 
 /* ---------- Widgets (dashboard board) ---------- */
+const WIDGET_TYPES = ['collection', 'notes', 'todo', 'clock', 'topSites', 'downloads', 'history', 'plugin'];
 
 function widgetDefaults(type, settings) {
   const s = settings || {};
@@ -1095,25 +1072,9 @@ function widgetDefaults(type, settings) {
   if (type === 'notes') return { ...base, text: '' };
   if (type === 'todo') return { ...base, items: [] };
   if (type === 'clock') return { ...base, format: s.clockFormat || '24', timezone: '' };
-  if (type === 'search') return { ...base, engine: s.searchEngine || 'google' };
-  if (type === 'countdown') {
-    // Default target = a few days out, so a fresh Countdown widget means
-    // something immediately instead of "no date set".
-    const days = (s.countdownDays && s.countdownDays > 0 ? s.countdownDays : 7);
-    const d = new Date(Date.now() + days * 86400000);
-    return { ...base, label: 'Countdown', targetDate: d.toISOString().slice(0, 10) };
-  }
-  if (type === 'pomodoro') return { ...base, focusMinutes: s.pomodoroFocus || 25, breakMinutes: s.pomodoroBreak || 5, mode: 'focus', running: false, endsAt: null };
-  if (type === 'timer') return { ...base, durationSec: 300, remainingMs: 300000, running: false, startedAt: null, showMs: false };
-  if (type === 'stopwatch') return { ...base, running: false, startedAt: null, accumMs: 0, showMs: false };
-  if (type === 'weather') return { ...base, query: '', label: '', lat: null, lon: null, units: s.weatherUnits || 'c' };
-  if (type === 'rss') return { ...base, feedUrl: '', label: '', items: [], lastFetched: null };
   if (type === 'topSites') return { ...base, count: 8 };
   if (type === 'downloads') return { ...base, count: 8 };
   if (type === 'history') return { ...base, count: 10, days: 1 };
-  // CPU readings are live samples, never stored: a fresh card starts blank and
-  // the widget fills itself in on the next tick.
-  if (type === 'cpu') return { ...base };
   // Third-party plugin widget (sandboxed iframe). `data` is the widget's own
   // private key/value storage (see PluginProtocol); it's capped at runtime.
   if (type === 'plugin') return { ...base, pluginId: '', data: {} };
@@ -1184,17 +1145,6 @@ async function deleteBoard(id) {
       d.workspaces[board.workspaceId].activeBoardId = target.id;
     }
     return { ok: true, movedTo: target.name, movedCount: widgetsHere.length };
-  });
-}
-
-/* Per-board view. `mode` is 'grid' | 'canvas' | 'split'; null clears the override so the board
-   follows the workspace's default view again. */
-const BOARD_MODES = ['grid', 'canvas', 'split'];
-async function setBoardMode(boardId, mode) {
-  return setState((d) => {
-    const b = d.boards[boardId];
-    if (!b) return;
-    if (BOARD_MODES.includes(mode)) b.boardMode = mode; else delete b.boardMode;
   });
 }
 
@@ -1377,8 +1327,8 @@ async function removePlugin(id) {
 /* Applies `patch` to the settings of one workspace (default: the active one).
    Each key is routed to where it lives: the shared keys (GLOBAL_SETTING_KEYS) go
    to meta.globalSettings, everything else to the workspace's own settings.
-   Nested groups (dashboard, tabsList, notifications) are shallow-merged so a
-   patch like { tabsList: { groupPinned: true } } keeps its sibling keys. */
+   Nested groups (dashboard, notifications) are shallow-merged so a
+   patch like { dashboard: { columns: 5 } } keeps its sibling keys. */
 async function updateSettings(patch, workspaceId) {
   return setState((d) => {
     const ws = d.workspaces[workspaceId || d.meta.activeWorkspaceId];
@@ -1860,9 +1810,9 @@ const TabsDB = {
   createSession, deleteSession, renameSession, updateSessionTabs, duplicateSession, convertSessionToCollection,
   updateSettings, settingsOf, globalSettingsOf, copyWorkspaceSettings, resetWorkspaceSettings, replaceWorkspaceSettings, deleteCustomTheme,
   defaultWorkspaceSettings, GLOBAL_SETTING_KEYS, DEFAULT_LIGHT_THEME_ID, DEFAULT_DARK_THEME_ID,
-  createWidget, updateWidget, deleteWidget, reorderWidgets, setWidgetRects,
+  WIDGET_TYPES, createWidget, updateWidget, deleteWidget, reorderWidgets, setWidgetRects,
   installPlugin, setPluginGrants, removePlugin,
-  createBoard, renameBoard, setBoardMode, moveWidgetToBoard, deleteBoard, setActiveBoard,
+  createBoard, renameBoard, moveWidgetToBoard, deleteBoard, setActiveBoard,
   swapWidgetPositions, moveWidgetTo,
   occupiedCellsOfBoard, firstEmptyCell, assignWidgetPosition,
   exportJSON, importJSON, inspectBackup, bookmarksHTMLExport,

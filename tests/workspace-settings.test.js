@@ -37,19 +37,19 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   ok('fresh install layout + Iceberg defaults');
 
   // ---- 2. isolation between workspaces
-  await DB.updateSettings({ themeId: 'nord', density: 'dense', dashboard: { columns: 6 }, sidebarCollapsed: true });
+  await DB.updateSettings({ themeId: 'nord', density: 'dense', dashboard: { columns: 6 } });
   const B = (await DB.createWorkspace('Work')).id;                 // inherits the active workspace's settings
   s = await DB.getState();
   assert.strictEqual(DB.settingsOf(s, B).themeId, 'nord');
   assert.strictEqual(DB.settingsOf(s, B).dashboard.columns, 6);
-  await DB.updateSettings({ themeId: 'dracula', density: 'spacious', dashboard: { columns: 3 }, sidebarCollapsed: false }, B);
+  await DB.updateSettings({ themeId: 'dracula', density: 'comfortable', dashboard: { columns: 3 } }, B);
   s = await DB.getState();
   assert.strictEqual(DB.settingsOf(s, A).themeId, 'nord');
   assert.strictEqual(DB.settingsOf(s, A).dashboard.columns, 6);
-  assert.strictEqual(DB.settingsOf(s, A).sidebarCollapsed, true);
+  assert.strictEqual(DB.settingsOf(s, A).density, 'dense');
   assert.strictEqual(DB.settingsOf(s, B).themeId, 'dracula');
   assert.strictEqual(DB.settingsOf(s, B).dashboard.columns, 3);
-  assert.strictEqual(DB.settingsOf(s, B).sidebarCollapsed, false);
+  assert.strictEqual(DB.settingsOf(s, B).density, 'comfortable');
   assert.strictEqual(DB.settingsOf(s).themeId, 'nord', 'default = active workspace');
   await DB.setActiveWorkspace(B);
   s = await DB.getState();
@@ -78,10 +78,9 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   s = await DB.getState();
   assert.strictEqual(DB.settingsOf(s, E).themeId, 'dracula');
   // copies are independent, not shared references
-  await DB.updateSettings({ tabsList: { groupPinned: false }, notifications: { toastLevel: 'off' } }, D2);
+  await DB.updateSettings({ notifications: { toastLevel: 'off' } }, D2);
   s = await DB.getState();
-  assert.strictEqual(DB.settingsOf(s, A).tabsList.groupPinned, true);
-  assert.strictEqual(DB.settingsOf(s, A).notifications.toastLevel, 'all');
+    assert.strictEqual(DB.settingsOf(s, A).notifications.toastLevel, 'all');
   ok('new workspace starts from active / chosen / defaults, then is independent');
   await DB.deleteWorkspace(E);
 
@@ -99,11 +98,11 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   ok('custom themes / trash retention are shared');
 
   // ---- 5. nested group merges keep siblings
-  await DB.updateSettings({ tabsList: { groupPinned: false } }, A);
+  await DB.updateSettings({ notifications: { toastLevel: 'off' } }, A);
   await DB.updateSettings({ dashboard: { columns: 5 } }, A);
   s = await DB.getState();
-  assert.strictEqual(DB.settingsOf(s, A).tabsList.groupPinned, false);
-  assert.strictEqual(DB.settingsOf(s, A).tabsList.inactiveOpacity, 55);
+  assert.strictEqual(DB.settingsOf(s, A).notifications.toastLevel, 'off');
+  assert.strictEqual(DB.settingsOf(s, A).notifications.toastMax, 4);
   assert.strictEqual(DB.settingsOf(s, A).dashboard.columns, 5);
   assert.ok(DB.settingsOf(s, A).notifications.toastMax === 4, 'notification defaults resolved');
   ok('nested settings groups merge');
@@ -349,9 +348,9 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   const wid = Object.keys(evil.workspaces)[0];
   evil.workspaces[wid].settings = {
     interfaceFont: 'x"; } body { display:none } /*', density: 'ginormous', dashboard: { columns: 9999 },
-    interfaceFontSize: 'big', themeId: '</style><script>', searchEngine: 'evil', sidebarCollapsed: 'yes',
-    notifications: { toastLevel: 'loud', toastMax: 5000, toastProgress: false }, tabsList: { inactiveOpacity: -3, dimInactive: false },
-    unknownKey: 1, pomodoroFocus: 25, floatingBars: 'yes please'
+    interfaceFontSize: 'big', themeId: '</style><script>', searchEngine: 'evil',
+    notifications: { toastLevel: 'loud', toastMax: 5000, toastProgress: false },
+    unknownKey: 1,  floatingBars: 'yes please'
   };
   evil.meta.globalSettings = { customThemes: [{ id: 'not-custom', name: 'x' }, { id: 'custom-ok', name: 'Ok', bg: 'red', main: '#abc' }], trashRetentionDays: -5 };
   await DB.clearAll();
@@ -364,15 +363,12 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   assert.strictEqual(es.interfaceFontSize, 100);
   assert.strictEqual(es.themeId, 'auto');
   assert.strictEqual(es.searchEngine, 'google');
-  assert.strictEqual(es.sidebarCollapsed, false);
+  assert.strictEqual(es.density, 'comfortable');
   assert.strictEqual(es.floatingBars, false, 'non-boolean floatingBars is dropped');
   assert.strictEqual(es.notifications.toastLevel, 'all');
   assert.strictEqual(es.notifications.toastMax, 4);
   assert.strictEqual(es.notifications.toastProgress, false, 'valid values in the same group survive');
-  assert.strictEqual(es.tabsList.inactiveOpacity, 55);
-  assert.strictEqual(es.tabsList.dimInactive, false);
-  assert.strictEqual(es.pomodoroFocus, 25);
-  assert.strictEqual(s.workspaces[wid].settings.unknownKey, undefined);
+    assert.strictEqual(s.workspaces[wid].settings.unknownKey, undefined);
   assert.strictEqual(es.trashRetentionDays, 0);
   assert.deepStrictEqual(es.customThemes.map(t => t.id), ['custom-ok']);
   assert.strictEqual(es.customThemes[0].bg, undefined, 'non-hex colour dropped');
@@ -387,12 +383,12 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   await Promise.all([
     DB.updateSettings({ density: 'dense' }, W1), DB.updateSettings({ density: 'spacious' }, W2),
     DB.updateSettings({ dashboard: { columns: 5 } }, W1), DB.updateSettings({ dashboard: { columns: 3 } }, W2),
-    DB.updateSettings({ trashRetentionDays: 30 }), DB.updateSettings({ tabsList: { groupPinned: false } }, W1)
+    DB.updateSettings({ trashRetentionDays: 30 }), DB.updateSettings({ notifications: { toastLevel: 'off' } }, W1)
   ]);
   s = await DB.getState();
   assert.strictEqual(DB.settingsOf(s, W1).density, 'dense'); assert.strictEqual(DB.settingsOf(s, W2).density, 'spacious');
   assert.strictEqual(DB.settingsOf(s, W1).dashboard.columns, 5); assert.strictEqual(DB.settingsOf(s, W2).dashboard.columns, 3);
-  assert.strictEqual(DB.settingsOf(s, W1).tabsList.groupPinned, false); assert.strictEqual(DB.settingsOf(s, W2).tabsList.groupPinned, true);
+  assert.strictEqual(DB.settingsOf(s, W1).notifications.toastLevel, 'off'); assert.strictEqual(DB.settingsOf(s, W2).notifications.toastLevel, 'all');
   assert.strictEqual(DB.settingsOf(s).trashRetentionDays, 30);
   ok('concurrent settings writes');
 

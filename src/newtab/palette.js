@@ -238,8 +238,6 @@
   });
   const PALETTE_ON_OFF = [{ label: 'On', value: true }, { label: 'Off', value: false }];
   const PALETTE_SETTINGS = [
-    { id: 'boardMode', label: 'Default board view', keywords: 'grid canvas free-form freeform split list detail mail layout drag snap', get: s => s.boardMode || 'grid', set: v => ({ boardMode: v }), options: [
-      { label: 'Grid', value: 'grid' }, { label: 'Free-form canvas', value: 'canvas' }, { label: 'Split view', value: 'split' } ] },
     { id: 'density', label: 'Density', get: s => s.density, set: v => ({ density: v }), options: [
       { label: 'Spacious', value: 'spacious' }, { label: 'Comfortable', value: 'comfortable' },
       { label: 'Compact', value: 'compact' }, { label: 'Dense', value: 'dense' } ] },
@@ -255,12 +253,6 @@
       { label: 'Tiles', value: 'grid' }, { label: 'Rows', value: 'list' } ] },
     { id: 'columns', label: 'Board width', get: s => (s.dashboard && s.dashboard.columns) || 4, set: v => ({ dashboard: { columns: v } }), options: [
       { label: '3 columns', value: 3 }, { label: '4 columns', value: 4 }, { label: '5 columns', value: 5 }, { label: '6 columns', value: 6 } ] },
-    { id: 'sidebarCollapsed', label: 'Sidebar collapsed', get: s => !!s.sidebarCollapsed, set: v => ({ sidebarCollapsed: v }), options: [
-      { label: 'Expanded', value: false }, { label: 'Collapsed', value: true } ] },
-    { id: 'sidebarCompact', label: 'Sidebar compact', get: s => !!s.sidebarCompact, set: v => ({ sidebarCompact: v }), options: [
-      { label: 'Off', value: false }, { label: 'Icons only', value: true } ] },
-    { id: 'showTabAudio', label: 'Show tab audio controls', get: s => !(s.tabsList && s.tabsList.showTabAudio === false), set: v => ({ tabsList: { showTabAudio: v } }), options: [
-      { label: 'Show', value: true }, { label: 'Hide', value: false } ] },
     { id: 'animations', label: 'Animations', get: s => s.animations !== false, set: v => ({ animations: v }), options: [
       { label: 'On', value: true }, { label: 'Off', value: false } ] },
     { id: 'confirmDelete', label: 'Confirm before delete', get: s => s.confirmDelete !== false, set: v => ({ confirmDelete: v }), options: [
@@ -271,26 +263,8 @@
       { label: 'Google', value: 'google' }, { label: 'DuckDuckGo', value: 'duckduckgo' }, { label: 'Bing', value: 'bing' } ] },
     { id: 'faviconSource', label: 'Favicon source', get: s => s.faviconSource, set: v => ({ faviconSource: v }), options: [
       { label: 'Google', value: 'google' }, { label: 'DuckDuckGo', value: 'duckduckgo' }, { label: 'None', value: 'none' } ] },
-    { id: 'groupPinned', label: 'Group pinned tabs', get: s => !(s.tabsList && s.tabsList.groupPinned === false), set: v => ({ tabsList: { groupPinned: v } }), options: [
-      { label: 'On', value: true }, { label: 'Off', value: false } ] },
-    { id: 'dimInactive', label: 'Dim unloaded tabs', get: s => !(s.tabsList && s.tabsList.dimInactive === false), set: v => ({ tabsList: { dimInactive: v } }), options: [
-      { label: 'On', value: true }, { label: 'Off', value: false } ] },
-    { id: 'inactiveGrayscale', label: 'Grayscale unloaded tabs', get: s => !(s.tabsList && s.tabsList.inactiveGrayscale === false), set: v => ({ tabsList: { inactiveGrayscale: v } }), options: [
-      { label: 'On', value: true }, { label: 'Off', value: false } ] },
-    { id: 'inactiveOpacity', label: 'Inactive tab opacity', get: s => (s.tabsList && s.tabsList.inactiveOpacity) ?? 55, set: v => ({ tabsList: { inactiveOpacity: v } }), options: [
-      { label: 'Faint (35%)', value: 35 }, { label: 'Dim (55%)', value: 55 }, { label: 'Subtle (75%)', value: 75 }, { label: 'Off (100%)', value: 100 } ] },
     { id: 'clockFormat', label: 'Clock widget format', get: s => s.clockFormat || '24', set: v => ({ clockFormat: v }), options: [
       { label: '24-hour', value: '24' }, { label: '12-hour', value: '12' } ] },
-    { id: 'weatherUnits', label: 'Weather units', get: s => s.weatherUnits || 'c', set: v => ({ weatherUnits: v }), options: [
-      { label: 'Celsius', value: 'c' }, { label: 'Fahrenheit', value: 'f' } ] },
-    { id: 'pomodoroFocus', label: 'Pomodoro focus (min)', get: s => s.pomodoroFocus || 25, set: v => ({ pomodoroFocus: v }), options: [
-      { label: '15 min', value: 15 }, { label: '20 min', value: 20 }, { label: '25 min', value: 25 }, { label: '30 min', value: 30 }, { label: '45 min', value: 45 } ] },
-    { id: 'pomodoroBreak', label: 'Pomodoro break (min)', get: s => s.pomodoroBreak || 5, set: v => ({ pomodoroBreak: v }), options: [
-      { label: '5 min', value: 5 }, { label: '10 min', value: 10 }, { label: '15 min', value: 15 }, { label: '20 min', value: 20 } ] },
-    { id: 'countdownDays', label: 'Countdown default (days)', get: s => s.countdownDays || 7, set: v => ({ countdownDays: v }), options: [
-      { label: '7 days', value: 7 }, { label: '14 days', value: 14 }, { label: '30 days', value: 30 }, { label: '60 days', value: 60 } ] },
-    { id: 'rssRefreshInterval', label: 'RSS auto-refresh', get: s => s.rssRefreshInterval || 0, set: v => ({ rssRefreshInterval: v }), options: [
-      { label: 'Off', value: 0 }, { label: 'Every 15 min', value: 15 }, { label: 'Every 30 min', value: 30 }, { label: 'Every 60 min', value: 60 } ] },
     { id: 'confirmRestoreSession', label: 'Confirm before restoring session', get: s => s.confirmRestoreSession === true, set: v => ({ confirmRestoreSession: v }), options: [
       { label: 'Off', value: false }, { label: 'On', value: true } ] },
     { id: 'showTopbarSearch', label: 'Topbar search bar', get: s => s.showTopbarSearch !== false, set: v => ({ showTopbarSearch: v }), options: [
@@ -301,8 +275,6 @@
       { label: 'Show', value: true }, { label: 'Hide', value: false } ] },
     { id: 'fontSize', label: 'Interface font size', get: s => s.interfaceFontSize || 100, set: v => ({ interfaceFontSize: v }), options: [
       { label: 'Small', value: 92 }, { label: 'Normal', value: 100 }, { label: 'Large', value: 109 }, { label: 'X-Large', value: 118 } ] },
-    { id: 'recentlyClosedLimit', label: 'Recently closed tabs shown', get: s => s.recentlyClosedLimit || 0, set: v => ({ recentlyClosedLimit: v }), options: [
-      { label: 'All', value: 0 }, { label: '5', value: 5 }, { label: '10', value: 10 }, { label: '20', value: 20 }, { label: '40', value: 40 } ] },
     { id: 'historyShowTimes', label: 'Show visit time in History widgets', get: s => s.historyShowTimes !== false, set: v => ({ historyShowTimes: v }), options: [
       { label: 'Show', value: true }, { label: 'Hide', value: false } ] },
     { id: 'historyCount', label: 'History tabs shown per widget', get: s => s.historyCount || 10, set: v => ({ historyCount: v }), options: [
@@ -334,33 +306,25 @@
     notifSetting('browserSelectionSaved', 'Browser notification: selection saved', PALETTE_ON_OFF, 'system desktop context menu note'),
     notifSetting('browserTimeout', 'Browser notification stay on screen for', [
       { label: 'Browser default', value: 0 }, { label: '5 s', value: 5 }, { label: '10 s', value: 10 }, { label: 'Until dismissed', value: -1 } ], 'system desktop timeout duration'),
-    notifSetting('browserSilent', 'Silent browser notifications', PALETTE_ON_OFF, 'system desktop sound'),
-
-    notifSetting('pomodoroEnabled', 'Pomodoro notifications', PALETTE_ON_OFF, 'timer focus break master'),
-    notifSetting('pomodoroOnFocusEnd', 'Pomodoro notification when focus ends', PALETTE_ON_OFF, 'timer focus break'),
-    notifSetting('pomodoroOnBreakEnd', 'Pomodoro notification when break ends', PALETTE_ON_OFF, 'timer focus break'),
-    notifSetting('pomodoroSound', 'Pomodoro notification sound', PALETTE_ON_OFF, 'timer focus break audio')
+    notifSetting('browserSilent', 'Silent browser notifications', PALETTE_ON_OFF, 'system desktop sound')
   ];
   const PALETTE_SETTINGS_BY_ID = Object.fromEntries(PALETTE_SETTINGS.map(d => [d.id, d]));
 
   /* The Settings folder: groups → settings → options. */
   const PALETTE_SETTING_GROUPS = [
     { name: 'Appearance', icon: 'palette', keys: ['density', 'radius', 'borders', 'floatingBars', 'animations', 'popupBlur', 'fontSize'] },
-    { name: 'Board', icon: 'columns', keys: ['boardMode', 'columns', 'viewMode'] },
-    { name: 'Navigation', icon: 'panelLeftClose', keys: ['showTopbarSearch', 'showShortcutsButton', 'showTrashButton', 'sidebarCollapsed', 'sidebarCompact', 'showTabAudio', 'groupPinned', 'dimInactive', 'inactiveGrayscale', 'inactiveOpacity', 'recentlyClosedLimit'] },
-    { name: 'Widgets', icon: 'widget', keys: ['clockFormat', 'weatherUnits', 'pomodoroFocus', 'pomodoroBreak', 'countdownDays', 'rssRefreshInterval', 'historyShowTimes', 'historyCount', 'topSitesCount'] },
+    { name: 'Board', icon: 'columns', keys: ['columns', 'viewMode'] },
+    { name: 'Navigation', icon: 'panelLeftClose', keys: ['showTopbarSearch', 'showShortcutsButton', 'showTrashButton'] },
+    { name: 'Widgets', icon: 'widget', keys: ['clockFormat', 'historyShowTimes', 'historyCount', 'topSitesCount'] },
     { name: 'Behavior', icon: 'target', keys: ['openBookmarksInNewTab', 'searchEngine', 'faviconSource', 'confirmDelete', 'confirmRestoreSession'] },
-    { name: 'Notifications', icon: 'warn', keys: ['toastLevel', 'toastPosition', 'toastSize', 'toastDuration', 'toastMax', 'toastProgress', 'toastIcons', 'toastPauseOnHover', 'toastGroupDuplicates', 'browserEnabled', 'browserSelectionSaved', 'browserTimeout', 'browserSilent', 'pomodoroEnabled', 'pomodoroOnFocusEnd', 'pomodoroOnBreakEnd', 'pomodoroSound'] },
+    { name: 'Notifications', icon: 'warn', keys: ['toastLevel', 'toastPosition', 'toastSize', 'toastDuration', 'toastMax', 'toastProgress', 'toastIcons', 'toastPauseOnHover', 'toastGroupDuplicates', 'browserEnabled', 'browserSelectionSaved', 'browserTimeout', 'browserSilent'] },
     { name: 'Data', icon: 'archive', keys: ['trashRetentionDays'] }
   ];
 
   /* label, widget type, icon — one table drives the "Add widget" group. */
   const PALETTE_WIDGETS = [
     ['Add Notes widget', 'notes', 'notes'], ['Add To-Do widget', 'todo', 'checkSquare'],
-    ['Add Clock widget', 'clock', 'clock'], ['Add Search widget', 'search', 'search'],
-    ['Add Countdown widget', 'countdown', 'hourglass'], ['Add Pomodoro widget', 'pomodoro', 'target'],
-    ['Add Timer widget', 'timer', 'timer'], ['Add Stopwatch widget', 'stopwatch', 'stopwatch'],
-    ['Add Weather widget', 'weather', 'cloudSun'], ['Add RSS feeds widget', 'rss', 'rss'],
+    ['Add Clock widget', 'clock', 'clock'],
     ['Create Most visited collection', 'topSites', 'globe'], ['Add Recent downloads widget', 'downloads', 'download'],
     ['Create History collection', 'history', 'rotateCcwClock']
   ];
@@ -472,15 +436,9 @@
       items.push(act('Navigate', 'layers', `Go to board · ${board.name}`, () => jumpToBoard(board.id)));
     });
     items.push(
-      act('View', 'panelLeftClose', 'Toggle sidebar', toggleSidebar, { keywords: 'hide show tabs panel' }),
       act('View', 'grid', 'Toggle grid / list view', toggleViewMode, { keywords: 'tiles rows layout' }),
       act('View', 'search', 'Search the web…', searchTheWeb)
     );
-    // The view of the board you're on; the "Board view" setting is the default for boards that don't choose.
-    const here = activeBoardView();
-    BOARD_VIEWS.filter(v => v.id !== here).forEach(v => items.push(act('View', v.icon, `Board view: ${v.label} (this board)`, () => setBoardView(v.id), { keywords: 'switch change layout grid canvas split list' })));
-    if (boardOwnView()) items.push(act('View', 'refresh', `Board view: use default (${viewLabel(defaultBoardView())})`, () => setBoardView(null), { keywords: 'reset board view follow default' }));
-    if (canvasActive()) items.push(act('View', 'wand', 'Auto-arrange canvas widgets', canvasAutoArrange, { keywords: 'tidy snap grid pack layout' }));
     return items;
   }
 

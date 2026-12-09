@@ -37,7 +37,7 @@ global.chrome = { runtime: {}, storage: {
     const e = DB.settingsOf(s, id);
     assert.strictEqual(e.themeId, 'nord'); assert.strictEqual(e.density, 'dense');
     assert.strictEqual(e.dashboard.columns, 6); assert.strictEqual(e.notifications.toastLevel, 'errors');
-    assert.strictEqual(e.rssRefreshInterval, 15);
+    assert.strictEqual(e.rssRefreshInterval, undefined, 'removed widget settings are dropped');
     assert.strictEqual(e.trashRetentionDays, 30); assert.strictEqual(e.trashBadgeSeen, 2);
     assert.strictEqual(e.customThemes[0].id, 'custom-x');
     assert.strictEqual(s.workspaces[id].settings.customThemes, undefined, 'shared keys moved out of the workspace');

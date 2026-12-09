@@ -10,7 +10,7 @@
 **A new tab page for people with too many tabs.**
 
 Bookmarks in color-coded collections · a board of widgets you arrange yourself ·
-workspaces, saved sessions, and a tab list that can actually get out of your way.
+workspaces and saved sessions.
 
 **v2.0.0** · Chrome (MV3) + Firefox (MV2) · one shared codebase
 
@@ -42,18 +42,13 @@ The original MIT license and copyright notice are preserved.
   sessions without leaving the URL bar.
 - 🖱️ **Right-click menu** — add the page, a link, or a selection to GridsBoard.
 - 🎨 **187 themes** — every Monkeytype palette, plus a builder for your own.
-- 🌍 **Weather, RSS, downloads, history, most-visited, CPU** as widgets.
+- 🌍 **Downloads, history, and most-visited** as widgets.
 - 💾 **Yours, locally** — everything lives in browser storage. No account, no
   server, no analytics.
 
 ## 🧩 Widgets
 
-`Collection` `Notes` `To-Do` `Clock` `Search` `Countdown` `Pomodoro` `Timer`
-`Stopwatch` `Weather` `RSS` `Most visited` `Downloads` `History` `CPU`
-
-> ⚡ The `CPU` widget needs the `system.cpu` API, which is Chrome/ChromeOS only.
-> On Firefox the widget is still there — it just tells you why it can't read
-> anything instead of showing a dead gauge.
+`Collection` `Notes` `To-Do` `Clock` `Most visited` `Downloads` `History`
 
 ## 🎨 Themes
 
@@ -72,8 +67,6 @@ with your JSON export.
 | --- | --- |
 | `Ctrl/⌘ K` or `/` | Command palette |
 | `?` | Show this list |
-| `T` | Toggle sidebar |
-| `⇧C` | Toggle compact sidebar |
 | `C` | New collection |
 | `V` | Toggle grid / list view |
 | `B` / `⇧B` | Next / previous board |
@@ -82,14 +75,13 @@ with your JSON export.
 | `G` | Trash (press again to close) |
 | `Esc` | Close dialogs / clear selection |
 
-Three more live in the browser's own shortcut settings (`chrome://extensions/shortcuts`,
+Two more live in the browser's own shortcut settings (`chrome://extensions/shortcuts`,
 or the Firefox add-on shortcuts page):
 
 | Command | Default |
 | --- | --- |
 | Open GridsBoard | `Alt+⇧D` |
 | Quick-add current tab | `Ctrl/⌘+⇧A` |
-| Toggle sidebar | `Alt+⇧S` |
 
 ## 📦 Install
 
@@ -200,8 +192,6 @@ rather than trying to repair it.
   expression, but the credit is theirs and it's here. 🐵
 - **[Lucide](https://lucide.dev)** — every icon in the app.
   ISC. ✨
-- **[Open-Meteo](https://open-meteo.com)** — weather data and city search.
-  CC BY 4.0, attribution appreciated. 🌤️
 
 GridsBoard is based on **[TabsBoard](https://github.com/MAHcodes/TabsBoard)** by
 MAHcodes. The acknowledgements above are preserved from the upstream project.

@@ -9,7 +9,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["storage", "unlimitedStorage", "tabs", "alarms", "contextMenus", "sessions", "notifications", "bookmarks", "search", "topSites", "downloads", "history", "https://*.gstatic.com/*", "https://icons.duckduckgo.com/*", "https://geocoding-api.open-meteo.com/*", "https://api.open-meteo.com/*"],
+  "permissions": ["storage", "unlimitedStorage", "tabs", "alarms", "contextMenus", "sessions", "notifications", "bookmarks", "search", "topSites", "downloads", "history", "https://*.gstatic.com/*", "https://icons.duckduckgo.com/*"],
   "optional_permissions": ["<all_urls>"],
   "content_security_policy": "script-src 'self'; object-src 'self'; frame-src https: http://localhost:* http://127.0.0.1:*",
   "omnibox": {
@@ -40,10 +40,6 @@
     "quick-add-tab": {
       "suggested_key": { "default": "Ctrl+Shift+A", "mac": "Command+Shift+A" },
       "description": "Quick-add current tab to first collection"
-    },
-    "toggle-sidebar": {
-      "suggested_key": { "default": "Alt+Shift+S" },
-      "description": "Toggle the dashboard's sidebar"
     }
   },
   "browser_specific_settings": {

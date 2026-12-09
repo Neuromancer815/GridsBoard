@@ -35,17 +35,6 @@ async function runTrashPurge() {
   } catch (e) { /* non-fatal */ }
 }
 
-/* Shortest positive RSS auto-refresh interval (minutes) across all workspaces,
-   0 when every workspace has it off. */
-function shortestRssInterval(state) {
-  let best = 0;
-  for (const id of Object.keys(state.workspaces || {})) {
-    const m = Number(DB.settingsOf(state, id).rssRefreshInterval) || 0;
-    if (m > 0 && (best === 0 || m < best)) best = m;
-  }
-  return best;
-}
-
 /* A fingerprint of every workspace's "how many history / top-site entries to
    keep" settings, so a change in any workspace re-syncs the mirrored collections. */
 function syncCountsOf(state) {
@@ -56,75 +45,17 @@ function syncCountsOf(state) {
 }
 
 /* chrome.alarms keeps housekeeping running even when the worker/page is
-   idle: the trash purge runs every 12h and RSS widgets refresh on their
-   setting-driven interval (so feeds stay fresh even if the dashboard is
-   never opened). The alarm list is re-synced whenever settings change. */
+   idle: the trash purge runs every 12h and browser data syncs every 5 min. */
 async function syncAlarms() {
   if (!chrome.alarms) return;
-  const state = await DB.getState();
-  // Each workspace has its own RSS interval; one alarm ticks at the shortest
-  // of them and runBackgroundRssRefresh() applies each widget's own interval.
-  const rssMins = shortestRssInterval(state);
   chrome.alarms.create('tdb-trash-purge', { periodInMinutes: 12 * 60 });
   chrome.alarms.create('tdb-browser-sync', { periodInMinutes: 5 });
-  if (rssMins > 0) chrome.alarms.create('tdb-rss-refresh', { periodInMinutes: rssMins });
-  else chrome.alarms.clear('tdb-rss-refresh');
 }
 if (chrome.alarms) {
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'tdb-trash-purge') runTrashPurge();
-    else if (alarm.name === 'tdb-rss-refresh') runBackgroundRssRefresh();
     else if (alarm.name === 'tdb-browser-sync') runBrowserDataSync();
   });
-}
-
-/* ---- Background RSS refresh (mirrors the dashboard's per-widget fetch) ---- */
-function originPatternFor(url) {
-  try { return new URL(url).origin + '/*'; } catch { return null; }
-}
-function hasFeedPermission(url) {
-  const pattern = originPatternFor(url);
-  if (!pattern || !chrome.permissions || !chrome.permissions.contains) return Promise.resolve(true);
-  return new Promise(res => chrome.permissions.contains({ origins: [pattern] }, res));
-}
-function fetchFeed(url) {
-  return fetch(url)
-    .then(res => res.text())
-    .then((text) => {
-      const doc = new DOMParser().parseFromString(text, 'text/xml');
-      if (doc.querySelector('parsererror')) return null;
-      const rssItems = Array.from(doc.querySelectorAll('item')).map(it => ({
-        title: (it.querySelector('title') && it.querySelector('title').textContent) || 'Untitled',
-        link: (it.querySelector('link') && it.querySelector('link').textContent) || ''
-      }));
-      const rssTitle = doc.querySelector('channel > title');
-      if (rssItems.length) return { items: rssItems.filter(i => i.link).slice(0, 10), label: rssTitle ? rssTitle.textContent : '' };
-      const atomEntries = Array.from(doc.querySelectorAll('entry')).map(en => {
-        const linkEl = en.querySelector('link');
-        return {
-          title: (en.querySelector('title') && en.querySelector('title').textContent) || 'Untitled',
-          link: linkEl ? (linkEl.getAttribute('href') || linkEl.textContent || '') : ''
-        };
-      });
-      const feedTitle = doc.querySelector('feed > title');
-      return { items: atomEntries.filter(i => i.link).slice(0, 10), label: feedTitle ? feedTitle.textContent : '' };
-    })
-    .catch(() => null);
-}
-async function runBackgroundRssRefresh() {
-  try {
-    const state = await DB.getState();
-    for (const w of Object.values(state.widgets)) {
-      if (w.type !== 'rss' || !w.feedUrl) continue;
-      const minMs = (DB.settingsOf(state, w.workspaceId).rssRefreshInterval || 0) * 60000;
-      if (!(minMs > 0)) continue;
-      if (w.lastFetched && (Date.now() - w.lastFetched) < minMs) continue;
-      if (!(await hasFeedPermission(w.feedUrl))) continue;
-      const result = await fetchFeed(w.feedUrl);
-      if (!result) continue;
-      await DB.updateWidget(w.id, { items: result.items, label: w.label || result.label, lastFetched: Date.now() });
-    }
-  } catch (e) { /* non-fatal */ }
 }
 
 runTrashPurge();
@@ -361,14 +292,6 @@ chrome.commands.onCommand.addListener(async (command) => {
         updateTabBadge();
       }, 1200);
     }
-  } else if (command === 'toggle-sidebar') {
-    // Broadcast to any open dashboard tab(s); dashboard.js listens for this
-    // and flips its own sidebar-collapsed setting. A background script
-    // can't reach into the newtab page's DOM/state directly, so this is
-    // just a relay — it lets the shortcut be a real, remappable Chrome
-    // command (visible in chrome://extensions/shortcuts) instead of only
-    // working while a dashboard tab already has keyboard focus.
-    chrome.runtime.sendMessage({ type: 'TOGGLE_SIDEBAR_REQUEST' }).catch(() => {});
   }
 });
 
@@ -378,7 +301,7 @@ chrome.commands.onCommand.addListener(async (command) => {
    is on, they open in a fresh tab instead. The dashboard's own tab is the
    sender here, so sender.tab is exactly the page the click came from. */
 async function openUrlFromDashboard(msg, sender, done) {
-  // Non-bookmark actions (search, RSS item clicks, "open all") force a new
+  // Non-bookmark actions (search, "open all") force a new
   // tab so they never navigate the dashboard away.
   if (msg.forceNewTab) { chrome.tabs.create({ url: msg.url, active: msg.active !== false }, done); return; }
   const state = await DB.getState();
@@ -850,55 +773,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true, ...summary });
         break;
       }
-      case 'GET_RECENTLY_CLOSED': {
-        if (!chrome.sessions) { sendResponse({ items: [] }); break; }
-        const limit = Number(msg.limit) || 0;
-        // "All" (limit 0) is still bounded: some browsers keep an enormous
-        // session backlog and walking every entry would stall the dashboard.
-        // 300 entries covers far more than any real "recently closed" list.
-        const transform = (sessions) => {
-          const items = [];
-          (sessions || []).forEach(s => {
-            if (s.tab) {
-              items.push({ sessionId: s.tab.sessionId, title: s.tab.title, url: s.tab.url, favIconUrl: s.tab.favIconUrl, isWindow: false, closedAt: s.lastModified || null });
-            } else if (s.window && s.window.tabs) {
-              // Closed windows come back as a single session; restore the
-              // whole window with one sessions.restore() call.
-              items.push({
-                sessionId: s.window.sessionId,
-                title: `Window · ${s.window.tabs.length} tab${s.window.tabs.length === 1 ? '' : 's'}`,
-                url: '', favIconUrl: '',
-                isWindow: true,
-                closedAt: s.lastModified || null,
-                tabs: s.window.tabs.map(t => ({ title: t.title, url: t.url, favIconUrl: t.favIconUrl }))
-              });
-            }
-          });
-          sendResponse({ items });
-        };
-        // getRecentlyClosed can throw or fail to invoke the callback on some
-        // browsers (Firefox also rejects oversized maxResults values), so we
-        // retry with the safe 25 cap before giving up — never hang the request.
-        const requested = limit > 0 ? limit : 300;
-        const tryFetch = (mx) => {
-          try {
-            const done = (sessions) => (sessions ? transform(sessions) : retry(mx));
-            const p = chrome.sessions.getRecentlyClosed({ maxResults: mx });
-            if (p && typeof p.then === 'function') p.then(done, () => retry(mx));
-            else chrome.sessions.getRecentlyClosed({ maxResults: mx }, done);
-          } catch (e) {
-            retry(mx);
-          }
-        };
-        const retry = (mx) => { if (mx !== 25) tryFetch(25); else transform([]); };
-        tryFetch(requested);
-        break;
-      }
-      case 'REOPEN_CLOSED_SESSION': {
-        if (!chrome.sessions) { sendResponse({ ok: false }); break; }
-        chrome.sessions.restore(msg.sessionId, () => sendResponse({ ok: true }));
-        break;
-      }
       default:
         sendResponse({ error: 'unknown message type' });
     }
@@ -907,7 +781,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 // Keep context menus in sync whenever collections change from the dashboard,
-// and re-sync alarms when settings (like the RSS refresh interval) change.
+// and re-sync alarms when settings change.
 let alarmSyncTimer = null;
 let lastSyncCounts = null;   // syncCountsOf() of the previous state, to spot count changes
 // Seed it on every worker start so a wake-up caused by an unrelated write
