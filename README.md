@@ -24,25 +24,46 @@ The original MIT license and copyright notice are preserved.
 
 ## ✨ What it does
 
-- 🗂️ **Collections** — group bookmarks, drop open tabs straight into one, color
-  and pin them, switch a collection between a tile grid and a dense list.
-- 🧩 **Widget board** — an 8-column cell grid (rows grow as needed). Drag widgets
-  by their title bar to place them in any cell, resize from any edge or corner,
-  and shape collections into L, T, U and other non-rectangle footprints.
-- 🗂️ **Bookmarks from your browser** — pull your existing Firefox
-  bookmarks in, and sync them to a collection whenever you want.
-- 🗃️ **Workspaces & boards** — separate setups per work/personal, several boards
-  inside each, one keystroke to switch.
-- 🛟 **Firefox sessions** — use Firefox's own session restore; GridsBoard doesn't save its own.
-- 🧹 **Unload tabs** — strip memory-heavy tabs down to their favicon without
-  losing where they were.
+- 🗂️ **Collections** — group bookmarks into cards you can tint, pin, duplicate
+  and merge. Each collection shows tiles or rows, has its own fixed bookmark
+  grid (columns × rows, or Auto), and an **Icons only** mode where the site
+  icons fill their slots. Drop open tabs or bookmarks straight in, drag to
+  reorder, and bulk-select for open/copy/move.
+- 🧩 **Widget board** — an 8-column cell grid; rows grow to fit what's placed,
+  and the dashboard itself never scrolls. Hit **Edit** in the top bar to move
+  widgets by their title bar and resize from any edge or corner (handles sit on
+  the card border), use Size presets for common rectangles, or double-click an
+  empty cell to place a new collection exactly there. Outside Edit mode,
+  nothing moves — and a new collection fills the biggest free rectangle.
+- 🎨 **Your colours, your icons** — every collection header has its own icon:
+  pick from 41 Lucide presets or upload/paste your own SVG, which is
+  automatically recoloured to the collection's accent (the brightest, most
+  vibrant version of its tint — or white when it has no tint; the accent also
+  colours the collection name). Individual bookmarks can carry a custom SVG
+  icon too (Edit details), and refetching page info never resets either kind.
+- 🎞️ **Posters & game artwork** — with your own API keys, match movies/TV to
+  TMDB posters and games to SteamGridDB grid artwork: pick the exact image per
+  bookmark (⋯ menu) or match a whole collection at once. Keys live only in
+  this browser profile (Settings → Behavior) and are stripped from every
+  export and backup.
+- 📥 **Import into a collection** — from the collection's ⋯ menu: your Firefox
+  pins, a selective picker over your browser bookmarks (individual bookmarks
+  and folders), or just drop open tabs onto the card.
+- 🗃️ **Workspaces & boards** — separate setups per work/personal (with their
+  own settings), several boards inside each, switched from the top-bar
+  dropdowns or with `W` / `B`.
+- 🌍 **Browser-data widgets** — Most visited and History as collections that
+  stay synced with the browser in the background, and a Downloads widget that
+  updates live.
 - ⌨️ **Address bar** — type `tb` then anything to search your bookmarks
   without leaving the URL bar.
 - 🖱️ **Right-click menu** — add the page, a link, or a selection to GridsBoard.
 - 🎨 **187 themes** — every Monkeytype palette, plus a builder for your own.
-- 🌍 **Downloads, history, and most-visited** as widgets.
 - 💾 **Yours, locally** — everything lives in browser storage. No account, no
   server, no analytics.
+
+Deliberately focused: Firefox-only, rectangles-only board, no session saving
+(Firefox's own restore handles that), no plugins or command palette.
 
 ## 🧩 Widgets
 
@@ -155,7 +176,7 @@ A few things worth knowing:
 src/
   manifest.json           Firefox MV2 manifest (also the version source of truth)
   background/             background page
-  common/                 storage, themes, icons, search, color utils
+  common/                 storage, themes, icons, favicons, thumbnails, search, color utils (Dexie vendored)
   newtab/                 the dashboard UI
   popup/                  toolbar popup
 tests/                    unit tests (node:test) and tests/e2e (Playwright)
@@ -173,8 +194,11 @@ rather than trying to repair it.
   color palette. Every theme here is Monkeytype's hex values, copied verbatim,
   nothing recolored. Monkeytype is GPL-3.0; hex color codes aren't copyrightable
   expression, but the credit is theirs and it's here. 🐵
-- **[Lucide](https://lucide.dev)** — every icon in the app.
+- **[Lucide](https://lucide.dev)** — the built-in icon set, including the
+  collection-icon presets (sourced from lucide.dev's `lucide-static` set).
   ISC. ✨
+- **[TMDB](https://www.themoviedb.org)** and **[SteamGridDB](https://www.steamgriddb.com)**
+  — poster and game-artwork APIs, used only with your own keys.
 
 GridsBoard is based on **[TabsBoard](https://github.com/MAHcodes/TabsBoard)** by
 MAHcodes. The acknowledgements above are preserved from the upstream project.
