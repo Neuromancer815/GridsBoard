@@ -65,10 +65,10 @@ const DB = require('../src/common/storage.js');
   const rw = await DB.createWidget(ws, 'notes');
   assert.strictEqual(await DB.setWidgetCells(rw.id, [[6, 5], [6, 6], [7, 6]]), false, 'L footprint refused');
   assert.strictEqual(await DB.setWidgetCells(rw.id, [[6, 5], [7, 5], [6, 6], [7, 6]]), true, 'rectangle accepted');
-  await DB.updateWidget(rw.id, { cells: [[6, 0], [6, 1], [7, 1]] });   // legacy bypass
+  await DB.updateWidget(rw.id, { cells: [[6, 5], [6, 6], [7, 6]] });   // legacy bypass
   await DB.repairBoardCells();
   s = await DB.getState();
-  assert.deepStrictEqual(DB.normalizeCells(s.widgets[rw.id]), [[6, 0], [7, 0], [6, 1], [7, 1]], 'legacy shape rectified to bbox');
+  assert.deepStrictEqual(DB.normalizeCells(s.widgets[rw.id]), [[6, 5], [7, 5], [6, 6], [7, 6]], 'legacy shape rectified to bbox');
 
   console.log('board-views tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

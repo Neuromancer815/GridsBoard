@@ -98,8 +98,6 @@
     showDropdown(menu, rect, 240);
   }
   /* ============ BOARD (widgets) ============ */
-  const filterQueryFor = { collections: '' };
-  let bmFilter = new Map(); // collectionId -> Set of bookmark ids to show while the filter box is active
 
   function boardViewVisibleWidgets(all) {
     return all;
@@ -109,23 +107,7 @@
     renderBoardSwitcher();
     const board = $('#board');
     const focus = captureFocusState();
-    // The filter box searches collection names AND the bookmarks inside them
-    // (title, tags, site, URL, description, notes).
-    // A collection whose name matches shows in full; one that only matches
-    // through some of its bookmarks shows just those bookmarks.
-    const q = filterQueryFor.collections.trim();
-    bmFilter = new Map();
-    const allWidgets = widgetsForActiveWS().filter(w => {
-      if (!q) return true;
-      if (w.type !== 'collection') return false; // widgets other than collections have nothing to match
-      const col = STATE.collections[w.collectionId];
-      if (!col) return false;
-      if (BookmarkSearch.matches(q, { title: col.name })) return true;
-      const hits = bookmarksForCollection(col.id).filter(b => BookmarkSearch.matches(q, b)).map(b => b.id);
-      if (!hits.length) return false;
-      bmFilter.set(col.id, new Set(hits));
-      return true;
-    });
+    const allWidgets = widgetsForActiveWS();
     // Split view shows just the selected widget; the other views show them all.
     const widgets = boardViewVisibleWidgets(allWidgets);
 
@@ -198,16 +180,14 @@
       mix(JSON.stringify(DB.normalizeCells(w)));   // footprint: a moved/resized card must rebuild so its handlers see fresh cells
       mix(col.name); mix(col.color); mix(col.pinned); mix(col.sortMode);
       mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource); mix(col.bookmarkCols || 0); mix(col.bookmarkRows || 0);
-      const only = bmFilter.get(col.id);
       for (const b of bookmarksForCollection(col.id)) {
-        if (only && !only.has(b.id)) continue;
         mix(b.id); mix(b.title); mix(b.url); mix(b.order);
         mix(b.pinned); mix(b.tintColor); mix(b.visitTime || 0); mix(b.favicon);
-        mix(b.description); mix(b.thumbAt || 0); mix(b.thumbMode);
+        mix(b.description); mix(b.thumbAt || 0); mix(b.thumbMode); mix(b.tmdb ? b.tmdb.posterPath : ''); mix(b.steam ? b.steam.url : '');
         mix(SELECTED.has(b.id) ? 1 : 0);
       }
       mix(DB.settingsOf(STATE).showPreviews);
-      return 'col:' + w.id + ':' + h + ':' + bookmarksForCollection(col.id).length + (only ? ':f' + only.size : '');
+      return 'col:' + w.id + ':' + h + ':' + bookmarksForCollection(col.id).length;
     }
     // Canvas rectangles change on every drag; they're applied as CSS variables, so they must not force a rebuild.
     return JSON.stringify(w, (k, v) => (k === 'cx' || k === 'cy' || k === 'cw' || k === 'ch' || k === 'cz') ? undefined : v) + (w.tintColor ? '|' + tintBaseColor() : '');
@@ -495,14 +475,6 @@
     el.style.setProperty('--pos-height', `calc(${bb.h} * ((100% - ${Math.max(0, rows - 1)} * ${g}) / ${rows}) + ${bb.h - 1} * ${g})`);
   }
 
-  function syncLayerEdges(layer, cells, rows) {
-    const bb = cellsBBoxOf(cells);
-    layer.classList.toggle('edge-top', bb.minY === 0);
-    layer.classList.toggle('edge-bottom', bb.maxY === rows - 1);
-    layer.classList.toggle('edge-left', bb.minX === 0);
-    layer.classList.toggle('edge-right', bb.maxX === DB.BOARD_COLS - 1);
-  }
-
   function applyCellLayout(card, cells, rows) {
     setCellVars(card, cells, rows);
     const bb = cellsBBoxOf(cells);
@@ -514,7 +486,17 @@
     card.dataset.rowspan = String(bb.h);
     // The board-level resize handles track the same footprint.
     const layer = document.querySelector(`#board > .widget-handles[data-for="${CSS.escape(card.dataset.widgetId || '')}"]`);
-    if (layer) { setCellVars(layer, cells, rows); syncLayerEdges(layer, cells, rows); }
+    if (layer) {
+      setCellVars(layer, cells, rows);
+      // During drags the layer follows the CSS-var preview; measured px
+      // positioning is re-applied at rest by layoutBoardCells/refresh.
+      layer.style.left = layer.style.top = layer.style.width = layer.style.height = '';
+    }
+    const shadow = document.querySelector(`#board > .widget-shadow[data-for="${CSS.escape(card.dataset.widgetId || '')}"]`);
+    if (shadow) {
+      setCellVars(shadow, cells, rows);
+      shadow.style.left = shadow.style.top = shadow.style.width = shadow.style.height = '';
+    }
   }
 
   /* Tile grids fill the collection exactly: pick the column count that
@@ -594,7 +576,41 @@
      each widget but extending OUTSIDE its bounds, so grabbing a header
      interior always moves and only grabbing an outside edge resizes.
      The layer itself ignores pointer events; only handles catch them. */
+  /* Position a handle layer exactly over its collection's rendered
+     border box (measured, not recalculated), so grips sit centered on
+     the visible border and corners at the theoretical (square) corners
+     even where the card itself is rounded. */
+  function positionLayerMeasured(board, layer) {
+    const card = board.querySelector(`:scope > .widget[data-widget-id="${CSS.escape(layer.dataset.for)}"]`);
+    if (!card) return;
+    // offset* are in layout units (unaffected by the html zoom factor),
+    // unlike getBoundingClientRect which returns zoom-scaled coords.
+    layer.style.left = card.offsetLeft + 'px';
+    layer.style.top = card.offsetTop + 'px';
+    layer.style.width = card.offsetWidth + 'px';
+    layer.style.height = card.offsetHeight + 'px';
+  }
+
+  function refreshHandleLayers() {
+    const board = $('#board');
+    if (!board) return;
+    board.querySelectorAll(':scope > .widget-handles, :scope > .widget-shadow').forEach(layer => positionLayerMeasured(board, layer));
+  }
+
   function syncHandleLayers(board, cellsById, rows) {
+    if (!board.dataset.hoverWired) {
+      board.dataset.hoverWired = '1';
+      board.addEventListener('pointerover', (e) => {
+        const card = e.target.closest && e.target.closest('.widget');
+        board.querySelectorAll(':scope > .widget-handles.show').forEach(l => {
+          if (!card || l.dataset.for !== card.dataset.widgetId) l.classList.remove('show');
+        });
+        if (card) {
+          const layer = board.querySelector(`:scope > .widget-handles[data-for="${CSS.escape(card.dataset.widgetId)}"]`);
+          if (layer) layer.classList.add('show');
+        }
+      });
+    }
     const seen = new Set();
     cellsById.forEach((cells, wid) => {
       seen.add(wid);
@@ -612,10 +628,33 @@
         wireWidgetResizeHandles(layer, wid);
       }
       setCellVars(layer, cells, rows);
-      syncLayerEdges(layer, cells, rows);
+      positionLayerMeasured(board, layer);
     });
     board.querySelectorAll(':scope > .widget-handles').forEach(layer => {
       if (!seen.has(layer.dataset.for)) layer.remove();
+    });
+    syncShadowLayers(board, cellsById, rows);
+  }
+
+  /* Shadow layers sit UNDER every card (z-index 0 < cards 1), so a
+     collection's all-around shadow can never paint over its neighbors.
+     Sized from the same measured border box as the handles. */
+  function syncShadowLayers(board, cellsById, rows) {
+    const seen = new Set();
+    cellsById.forEach((cells, wid) => {
+      seen.add(wid);
+      let el = board.querySelector(`:scope > .widget-shadow[data-for="${CSS.escape(wid)}"]`);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'widget-shadow';
+        el.dataset.for = wid;
+        board.insertBefore(el, board.firstChild);
+      }
+      setCellVars(el, cells, rows);
+      positionLayerMeasured(board, el);
+    });
+    board.querySelectorAll(':scope > .widget-shadow').forEach(el => {
+      if (!seen.has(el.dataset.for)) el.remove();
     });
   }
 
@@ -679,7 +718,7 @@
      live, and refuses drops that would overlap another widget. */
   function wireWidgetMoveDrag(card, w, header) {
     header.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('button, input, textarea, select, a, [contenteditable]')) return;
+      if (!editMode || e.button !== 0 || e.target.closest('button, input, textarea, select, a, [contenteditable]')) return;
       const board = $('#board');
       if (!board) return;
       const rows = boardRows();
@@ -736,6 +775,7 @@
         if (hd) hd.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }));
       });
       handle.addEventListener('pointerdown', (e) => {
+        if (!editMode) return;
         e.preventDefault(); e.stopPropagation();
         const board = $('#board');
         const w = STATE.widgets && STATE.widgets[wid];
@@ -850,6 +890,7 @@
     { id: '3x3', label: '3 × 3', cells: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]] }
   ];
   function sizeMenuItemsHtml(w) {
+    if (!editMode) return '';
     const bb = cellsBBoxOf(DB.normalizeCells(w));
     return flyoutRowHtml('size', ICONS.maximize, 'Size', `${bb.w} × ${bb.h}`);
   }
@@ -1008,8 +1049,7 @@
   function renderCollectionWidget(w) {
     const col = STATE.collections[w.collectionId];
     if (!col) return el('div');
-    const only = bmFilter.get(col.id);
-    const bms = bookmarksForCollection(col.id).filter(b => !only || only.has(b.id));
+    const bms = bookmarksForCollection(col.id);
     const viewMode = col.viewMode || DB.settingsOf(STATE).viewMode;
     const titleHtml = `
       <span class="widget-title" title="${escapeHtml(col.name)}">${escapeHtml(col.name)}</span>

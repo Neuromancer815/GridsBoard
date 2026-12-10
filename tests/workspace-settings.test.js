@@ -117,7 +117,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   s = await DB.getState();
   for (const w of [...wa, ...wb]) {
     const cells = DB.normalizeCells(s.widgets[w.id]);
-    assert.strictEqual(cells.length, 1, 'new widgets start as a single cell');
+    assert.ok(cells.length >= 1, 'new widgets get a footprint (largest free rectangle)');
     assert.ok(cells[0][0] >= 0 && cells[0][0] < 8, 'cell inside the 8-column board');
   }
   const placedA = new Set(wa.map(w => DB.normalizeCells(s.widgets[w.id])[0].join(',')));
@@ -280,7 +280,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   const wsIdA = Object.keys(wide.workspaces).find(id => wide.workspaces[id].name === 'Personal');
   const boardsA = Object.values(wide.boards).filter(b => b.workspaceId === wsIdA).map(b => b.id);
   const placed = Object.values(wide.widgets).filter(w => boardsA.includes(w.boardId));
-  placed.forEach((w, i) => { w.row = 2; w.col = 1 + (i % 5); delete w.cells; });       // legacy rect layout with an open row above
+  placed.forEach((w, i) => { w.row = 2; w.col = 1 + (i % 5); w.span = 1; w.rowSpan = 1; delete w.cells; });       // legacy rect layout with an open row above
   await DB.importJSON(JSON.stringify(wide), 'merge');
   s = await DB.getState();
   const iPers = Object.values(s.workspaces).find(w => w.name === 'Personal' && w.id !== s.meta.activeWorkspaceId);

@@ -201,18 +201,61 @@ async function repairBoardCells() {
   });
 }
 
+/* Largest empty rectangle on a board (by area; ties prefer higher up,
+   then wider). Searches the rows the board currently occupies, plus one
+   fresh row below them, so a new widget always has somewhere to go. */
+function largestFreeRect(d, boardId) {
+  const occ = occupiedCellsOfBoard(d, boardId, null);
+  let maxY = -1;
+  for (const w of Object.values(d.widgets || {})) {
+    if (w.boardId !== boardId) continue;
+    for (const [, y] of normalizeCells(w)) if (y > maxY) maxY = y;
+  }
+  const rowsAvail = Math.max(1, maxY + 1);
+  let best = null;
+  const consider = (x0, y0, x1, y1) => {
+    const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+    if (!best || area > best.area ||
+        (area === best.area && (y0 < best.y0 || (y0 === best.y0 && (x1 - x0) > (best.x1 - best.x0))))) {
+      best = { x0, y0, x1, y1, area };
+    }
+  };
+  for (let y0 = 0; y0 < rowsAvail; y0++) {
+    for (let y1 = y0; y1 < rowsAvail; y1++) {
+      for (let x0 = 0; x0 < BOARD_COLS; x0++) {
+        for (let x1 = x0; x1 < BOARD_COLS; x1++) {
+          let ok = true;
+          for (let y = y0; y <= y1 && ok; y++) for (let x = x0; x <= x1; x++) if (occ.has(x + ',' + y)) { ok = false; break; }
+          if (ok) consider(x0, y0, x1, y1);
+        }
+      }
+    }
+  }
+  consider(0, rowsAvail, BOARD_COLS - 1, rowsAvail);
+  if (!best) return null;
+  const cells = [];
+  for (let y = best.y0; y <= best.y1; y++) for (let x = best.x0; x <= best.x1; x++) cells.push([x, y]);
+  return cells;
+}
+
 /* Assign cells to a widget already in `d.widgets[wid]`: keep its current
    footprint when it is valid (e.g. a preset cell from a dblclick), else
-   move the same shape to the first fitting spot; widgets with no shape
-   yet get the first free single cell. */
+   move the same shape to the first fitting spot. Brand-new widgets (no
+   explicit cells, 1x1 default) instead fill the biggest free rectangle
+   on the board — customising from there is an Edit-mode activity. */
 function assignWidgetPosition(d, wid) {
   const w = d.widgets[wid];
   if (!w) return;
+  const hasExplicit = Array.isArray(w.cells) && w.cells.length > 0;
+  const legacySized = (w.span || 1) > 1 || (w.rowSpan || 1) > 1;
   const valid = validateCells(d, w.boardId, wid, normalizeCells(w));
-  if (valid && Array.isArray(w.cells) && w.cells.length) { w.cells = valid; syncWidgetRect(w); return; }
-  const rel = normalizeCells(w);
-  const placed = placeShapeFirstFit(d, w.boardId, rel, wid);
-  if (placed) { w.cells = placed; syncWidgetRect(w); return; }
+  if (hasExplicit && valid) { w.cells = valid; syncWidgetRect(w); return; }
+  if (hasExplicit || legacySized) {
+    const placed = placeShapeFirstFit(d, w.boardId, normalizeCells(w), wid);
+    if (placed) { w.cells = placed; syncWidgetRect(w); return; }
+  }
+  const rect = largestFreeRect(d, w.boardId);
+  if (rect) { w.cells = rect; syncWidgetRect(w); return; }
   const spot = firstEmptyCell(d, w.boardId);
   w.cells = [[spot.x, spot.y]];
   syncWidgetRect(w);
@@ -344,6 +387,23 @@ function settingsOf(state, workspaceId) {
 }
 
 /* Just the shared (cross-workspace) settings. */
+/* TMDB API key: lives on meta (not in globalSettings) so backups never
+   carry it — export strips it and import drops it. */
+function tmdbKeyOf(state) {
+  return state && state.meta && typeof state.meta.tmdbApiKey === 'string' ? state.meta.tmdbApiKey : '';
+}
+async function setTmdbKey(key) {
+  const v = String(key || '').trim().slice(0, 64);
+  return setState((d) => { d.meta.tmdbApiKey = v; });
+}
+function steamKeyOf(state) {
+  return state && state.meta && typeof state.meta.steamGridDbKey === 'string' ? state.meta.steamGridDbKey : '';
+}
+async function setSteamKey(key) {
+  const v = String(key || '').trim().slice(0, 128);
+  return setState((d) => { d.meta.steamGridDbKey = v; });
+}
+
 function globalSettingsOf(state) {
   const s = settingsOf(state);
   const out = {};
@@ -1286,6 +1346,8 @@ async function exportJSON() {
     out.workspaces[id] = Object.assign({}, ws, { settings: workspaceOnlySettings(resolveSettings(d, id)) });
   }
   out.meta = Object.assign({}, d.meta, { globalSettings: globalSettingsOf(d) });
+  delete out.meta.tmdbApiKey; // never export API keys
+  delete out.meta.steamGridDbKey;
   return JSON.stringify(out, null, 2);
 }
 
@@ -1319,6 +1381,8 @@ function parseBackup(jsonString) {
   }
   const globals = Object.assign({}, legacyFlat ? sanitizeGlobalSettings(legacyFlat) : {}, sanitizeGlobalSettings(meta.globalSettings));
   const normMeta = Object.assign({}, meta, { globalSettings: globals });
+  delete normMeta.tmdbApiKey; // keys are never restored from backups
+  delete normMeta.steamGridDbKey;
   delete normMeta.settings;
   return Object.assign({}, incoming, { workspaces, meta: normMeta });
 }
@@ -1662,7 +1726,7 @@ const TabsDB = {
   moveWidgetTo,
   occupiedCellsOfBoard, firstEmptyCell, assignWidgetPosition,
   exportJSON, importJSON, inspectBackup, bookmarksHTMLExport,
-  importBrowserBookmarks,
+  importBrowserBookmarks, tmdbKeyOf, setTmdbKey, steamKeyOf, setSteamKey,
   addBrowserCollection, syncBrowserCollection
 };
 

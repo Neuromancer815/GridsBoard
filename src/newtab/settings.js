@@ -155,6 +155,23 @@
 
     $$('#viewmode-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ viewMode: b.dataset.val }); await reload(); syncSettingsUI(); });
 
+    const tmdbInput = $('#setting-tmdb-key');
+    if (tmdbInput) tmdbInput.onchange = async (e) => { await DB.setTmdbKey(e.target.value); toast(e.target.value.trim() ? 'TMDB API key saved' : 'TMDB API key cleared'); };
+    const tmdbTest = $('#tmdb-test-btn');
+    if (tmdbTest) tmdbTest.onclick = async () => {
+      const key = ($('#setting-tmdb-key') || {}).value || '';
+      if (!key.trim()) { toast('Paste a TMDB API key first'); return; }
+      toast((await tmdbTestKey(key.trim())) ? 'TMDB connection works' : 'TMDB rejected that key — check it and try again');
+    };
+    const sgdbInput = $('#setting-sgdb-key');
+    if (sgdbInput) sgdbInput.onchange = async (e) => { await DB.setSteamKey(e.target.value); toast(e.target.value.trim() ? 'SteamGridDB API key saved' : 'SteamGridDB API key cleared'); };
+    const sgdbTest = $('#sgdb-test-btn');
+    if (sgdbTest) sgdbTest.onclick = async () => {
+      const key = ($('#setting-sgdb-key') || {}).value || '';
+      if (!key.trim()) { toast('Paste a SteamGridDB API key first'); return; }
+      const testResult = await sgdbTestKey(key.trim());
+      toast(testResult === null ? 'SteamGridDB request failed (network/CORS) — check your connection' : testResult ? 'SteamGridDB connection works' : 'SteamGridDB rejected that key — check it and try again');
+    };
     $('#setting-confirm-delete').onchange = async (e) => { await DB.updateSettings({ confirmDelete: e.target.checked }); await reload(); };
     $('#setting-open-in-new-tab').onchange = async (e) => { await DB.updateSettings({ openBookmarksInNewTab: e.target.checked }); await reload(); };
     $$('#search-engine-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ searchEngine: b.dataset.val }); await reload(); syncSettingsUI(); });
@@ -594,6 +611,8 @@
 
     $$('#viewmode-toggle button').forEach(b => b.classList.toggle('active', b.dataset.val === s.viewMode));
 
+    { const tk = $('#setting-tmdb-key'); if (tk && document.activeElement !== tk) tk.value = DB.tmdbKeyOf(STATE) || ''; }
+    { const sk = $('#setting-sgdb-key'); if (sk && document.activeElement !== sk) sk.value = DB.steamKeyOf(STATE) || ''; }
     $('#setting-confirm-delete').checked = s.confirmDelete !== false;
     $('#setting-open-in-new-tab').checked = !!s.openBookmarksInNewTab;
     $$('#search-engine-toggle button').forEach(b => b.classList.toggle('active', b.dataset.val === (s.searchEngine || 'google')));

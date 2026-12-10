@@ -11,6 +11,7 @@ with run('dark', path=PAGE) as (pg, errs):
     pg.evaluate("""async()=>{const s=await DB.getState();const c=Object.values(s.collections)[0];
       for(const t of ['Charlie','Alpha','Bravo'])await DB.createBookmark(c.id,s.meta.activeWorkspaceId,{title:t,url:'https://'+t+'.test'});await reload();}""")
     settle(pg)
+    pg.click('#edit-btn'); settle(pg, 300)   # Size flyout is edit-mode only
     menu(pg)
     # rows are compact: no grid / segmented control inline, and the values are visible on the rows
     assert pg.locator('.dropdown-menu .size-grid, .dropdown-menu .width-row').count() == 0

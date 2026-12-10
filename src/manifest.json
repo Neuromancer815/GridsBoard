@@ -9,7 +9,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": [
+  "permissions": ["https://api.themoviedb.org/*", "https://image.tmdb.org/*", "https://www.steamgriddb.com/*", "https://cdn2.steamgriddb.com/*", 
     "storage",
     "unlimitedStorage",
     "tabs",
@@ -27,7 +27,7 @@
   "optional_permissions": [
     "<all_urls>"
   ],
-  "content_security_policy": "script-src 'self'; object-src 'self'; frame-src https: http://localhost:* http://127.0.0.1:*",
+  "content_security_policy": "script-src 'self'; object-src 'self'; frame-src https: http://localhost:* http://127.0.0.1:*; img-src 'self' data: blob: https:",
   "omnibox": {
     "keyword": "tb"
   },

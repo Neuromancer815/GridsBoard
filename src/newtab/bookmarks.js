@@ -128,9 +128,13 @@
       const selectHtml = selectMode
         ? `<input type="checkbox" class="bm-select checkbox bm-select-tile" ${SELECTED.has(bm.id) ? 'checked' : ''}>`
         : (bm.pinned ? `<span class="bm-pin-ic">${ICONS.pin}</span>` : '');
-      const hasThumb = !!bm.thumbAt && bookmarkShowsPreview(bm);
+      const posterUrl = (steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w500');
+      const hasThumb = !posterUrl && !!bm.thumbAt && bookmarkShowsPreview(bm);
       if (hasThumb) item.classList.add('has-thumb');
-      item.innerHTML = `
+      if (posterUrl) item.title = tipText;
+      item.innerHTML = posterUrl
+        ? `${selectHtml}${menuHtml}<img class="bm-poster" src="${escapeHtml(posterUrl)}" alt="" loading="lazy">`
+        : `
         ${selectHtml}
         ${menuHtml}
         ${hasThumb
@@ -142,7 +146,7 @@
       item.innerHTML = `
         ${selectMode ? `<input type="checkbox" class="bm-select checkbox" ${SELECTED.has(bm.id) ? 'checked' : ''}>` : ''}
         ${bm.pinned ? `<span class="bm-pin-ic">${ICONS.pin}</span>` : ''}
-        ${favImg(bm.url, bm.favicon, 'bm-favicon')}
+        ${(steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w185') ? `<img class="bm-poster-list" src="${escapeHtml((steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w185'))}" alt="" loading="lazy">` : favImg(bm.url, bm.favicon, 'bm-favicon')}
         <span class="bm-title" title="${escapeHtml(tipText)}">${escapeHtml(bm.title)}</span>
         ${timeHtml}
         ${tagsHtml}
@@ -210,6 +214,10 @@
       <div class="ws-item" data-act="dup"><span class="mi-ic">${ICONS.copyPlus}</span>Duplicate</div>
       <div class="ws-item" data-act="select"><span class="mi-ic">${SELECTED.has(bm.id) ? ICONS.check : ICONS.checkSquare}</span>${SELECTED.has(bm.id) ? 'Deselect bookmark' : 'Select bookmark'}${SELECTED.size > 1 ? ` (${SELECTED.size} selected)` : ''}</div>
       <div class="ws-item" data-act="refetch"><span class="mi-ic">${ICONS.refresh}</span>${SELECTED.size > 1 && SELECTED.has(bm.id) ? `Refetch page info (${SELECTED.size})` : 'Refetch page info'}</div>
+      <div class="ws-item" data-act="tmdb"><span class="mi-ic">${ICONS.search}</span>${bm.tmdb ? 'Change TMDB poster…' : 'Find TMDB poster…'}</div>
+      ${bm.tmdb ? `<div class="ws-item" data-act="tmdb-remove"><span class="mi-ic">${ICONS.close}</span>Remove TMDB poster</div>` : ''}
+      <div class="ws-item" data-act="steam"><span class="mi-ic">${ICONS.search}</span>${bm.steam ? 'Change SteamGridDB artwork…' : 'Find SteamGridDB artwork…'}</div>
+      ${bm.steam ? `<div class="ws-item" data-act="steam-remove"><span class="mi-ic">${ICONS.close}</span>Remove SteamGridDB artwork</div>` : ''}
       <hr>
       <div class="ws-item" data-act="delete" data-danger><span class="mi-ic">${ICONS.trash}</span>Delete</div>`;
     const close = showDropdown(menu, rect, 210);
@@ -229,6 +237,12 @@
     menu.querySelector('[data-act=refetch]').onclick = () => { close(); refetchBookmarkMeta(SELECTED.size > 1 && SELECTED.has(bm.id) ? Array.from(SELECTED) : [bm.id]); };
     const openSel = menu.querySelector('[data-act=openselected]');
     if (openSel) openSel.onclick = () => { close(); openSelectedBookmarks(false); };
+    menu.querySelector('[data-act=tmdb]').onclick = () => { close(); openTmdbPicker(bm); };
+    menu.querySelector('[data-act=steam]').onclick = () => { close(); openSteamGridPicker(bm); };
+    const steamRemove = menu.querySelector('[data-act=steam-remove]');
+    if (steamRemove) steamRemove.onclick = async () => { close(); await DB.updateBookmark(bm.id, { steam: null }); await reload(); toast('SteamGridDB artwork removed'); };
+    const tmdbRemove = menu.querySelector('[data-act=tmdb-remove]');
+    if (tmdbRemove) tmdbRemove.onclick = async () => { close(); await DB.updateBookmark(bm.id, { tmdb: null }); await reload(); toast('TMDB poster removed'); };
     menu.querySelector('[data-act=delete]').onclick = () => { close(); deleteBookmarksConfirmed([bm.id]); };
   }
 
@@ -331,6 +345,10 @@
 
     menu.innerHTML = `
       <div class="ws-item" data-act="add"><span class="mi-ic">${ICONS.plus}</span>New bookmark here</div>
+      <div class="ws-item" data-act="imp-pins"><span class="mi-ic">${ICONS.pin}</span>Import Firefox pins</div>
+      <div class="ws-item" data-act="imp-browser"><span class="mi-ic">${ICONS.folder}</span>Import browser bookmarks…</div>
+      <div class="ws-item" data-act="tmdb-all"><span class="mi-ic">${ICONS.search}</span>Match all with TMDB…</div>
+      <div class="ws-item" data-act="steam-all"><span class="mi-ic">${ICONS.search}</span>Match all with SteamGridDB…</div>
       <div class="ws-item" data-act="select"><span class="mi-ic">${ICONS.checkSquare}</span>Select bookmarks</div>
       <hr>
       <div class="ws-item" data-act="openall"><span class="mi-ic">${ICONS.openAll}</span>Open all bookmarks</div>
@@ -360,6 +378,10 @@
     wireViewMenuItems(menu, col, close);
     wireGridMenuItems(menu, col, close);
     menu.querySelector('[data-act=add]').onclick = () => { close(); openBookmarkModal(null, col.id); };
+    menu.querySelector('[data-act=imp-pins]').onclick = () => { close(); importFirefoxPinsInto(col); };
+    menu.querySelector('[data-act=imp-browser]').onclick = () => { close(); openBookmarkImportPicker(col); };
+    menu.querySelector('[data-act=tmdb-all]').onclick = () => { close(); matchCollectionTmdb(col); };
+    menu.querySelector('[data-act=steam-all]').onclick = () => { close(); matchCollectionSteam(col); };
     menu.querySelector('[data-act=edit]').onclick = () => { close(); openRenameCollectionModal(col); };
     menu.querySelector('[data-act=select]').onclick = () => { close(); selectMode = true; renderBoard(); };
     const syncItem = menu.querySelector('[data-act=sync]');
@@ -794,3 +816,346 @@
     });
   }
 
+  /* ============ IMPORT (into a specific collection) ============ */
+  async function topSitesGet(options) {
+    return new Promise((resolve) => {
+      try {
+        const api = chrome.topSites;
+        if (!api || !api.get) { resolve([]); return; }
+        const p = api.get(options);
+        if (p && typeof p.then === 'function') p.then(s => resolve(s || []), () => resolve([]));
+        else api.get(() => resolve([]));
+      } catch (e) { resolve([]); }
+    });
+  }
+
+  /* Firefox pins: sites pinned to the default Firefox new tab. The API
+     has no pinned flag, so pinned = present with includePinned but
+     absent from the plain top-sites list (plus a direct flag check if
+     the browser ever sets one). Appended to the given collection,
+     skipping URLs it already has. */
+  async function importFirefoxPinsInto(col) {
+    const withPins = await topSitesGet({ includePinned: true, includeFavicon: true, limit: 100, onePerDomain: false });
+    const plain = await topSitesGet({ includeFavicon: true, limit: 100, onePerDomain: false });
+    const plainUrls = new Set(plain.map(s => s.url));
+    let pins = withPins.filter(s => s && /^https?:/i.test(s.url || '') && s.pinned);
+    if (!pins.length) pins = withPins.filter(s => s && /^https?:/i.test(s.url || '') && !plainUrls.has(s.url));
+    if (!pins.length) { toast('No pinned shortcuts found on your Firefox new tab'); return; }
+    const existing = new Set(bookmarksForCollection(col.id).map(b => b.url));
+    let added = 0, skipped = 0;
+    for (const s of pins) {
+      if (existing.has(s.url)) { skipped++; continue; }
+      await DB.createBookmark(col.id, activeWorkspaceId(), { title: s.title || s.url, url: s.url, favicon: s.favicon || '' });
+      existing.add(s.url); added++;
+    }
+    await reload();
+    sendMsg('REBUILD_MENUS');
+    toast(added ? `Imported ${added} Firefox pin${added === 1 ? '' : 's'} into "${col.name}"${skipped ? ` (${skipped} already there)` : ''}` : 'Those pins are already in this collection');
+  }
+
+  /* Selective browser-bookmarks import: pick individual bookmarks (or
+     whole folders) from Firefox's bookmark tree; the chosen ones are
+     appended to the given collection. */
+  async function openBookmarkImportPicker(col) {
+    const tree = await new Promise((resolve) => {
+      try {
+        const p = chrome.bookmarks.getTree();
+        if (p && typeof p.then === 'function') p.then(r => resolve(r || []), () => resolve([]));
+        else chrome.bookmarks.getTree(r => resolve(r || []));
+      } catch (e) { resolve([]); }
+    });
+    if (!tree.length) { toast('No browser bookmarks found'); return; }
+    const selected = new Set();
+    const flat = [];
+    const walk = (nodes, depth) => {
+      for (const n of nodes || []) {
+        flat.push({ node: n, depth });
+        if (n.children) walk(n.children, depth + 1);
+      }
+    };
+    walk(tree[0] && tree[0].children ? tree[0].children : tree, 0);
+    const leavesUnder = (node) => {
+      const out = [];
+      const rec = (n) => { if (n.url) out.push(n); (n.children || []).forEach(rec); };
+      rec(node); return out;
+    };
+    const body = `
+      <h2>Import bookmarks into “${escapeHtml(col.name)}”</h2>
+      <p class="modal-subtitle">Tick the bookmarks (or whole folders) to import. Duplicates already in this collection are skipped.</p>
+      <div class="bm-import-list">
+        ${flat.map(({ node, depth }) => `
+          <label class="bm-import-row${node.url ? '' : ' is-folder'}" style="padding-left:${6 + depth * 18}px">
+            <input type="checkbox" class="checkbox" data-node-id="${escapeHtml(node.id || '')}"${node.url ? '' : ' data-folder="1"'}>
+            ${node.url ? favImg(node.url, '', 'favicon') : `<span class="mi-ic">${ICONS.folder}</span>`}
+            <span class="bm-import-title">${escapeHtml(node.title || node.url || 'Folder')}</span>
+          </label>`).join('')}
+      </div>
+      <div class="modal-actions">
+        <span class="bm-import-count" id="bm-import-count">0 selected</span>
+        <button id="bm-import-cancel" class="mini-btn">Cancel</button>
+        <button id="bm-import-go" class="primary-btn" disabled>Import</button>
+      </div>`;
+    openModal(body, () => {
+      const byId = new Map(flat.map(f => [f.node.id, f.node]));
+      const boxes = [...document.querySelectorAll('.bm-import-row input[type=checkbox]')];
+      const paint = () => {
+        let folderToggle = false;
+        boxes.forEach(box => {
+          const node = byId.get(box.dataset.nodeId);
+          if (!node || node.url) return;
+          const leaves = leavesUnder(node);
+          const n = leaves.filter(l => selected.has(l.id)).length;
+          box.checked = n > 0 && n === leaves.length;
+          box.indeterminate = n > 0 && n < leaves.length;
+          if (folderToggle === false && n > 0) folderToggle = true;
+        });
+        const count = document.querySelector('#bm-import-count');
+        const go = document.querySelector('#bm-import-go');
+        if (count) count.textContent = `${selected.size} selected`;
+        if (go) go.disabled = !selected.size;
+      };
+      boxes.forEach(box => {
+        box.addEventListener('change', () => {
+          const node = byId.get(box.dataset.nodeId);
+          if (!node) return;
+          const targets = node.url ? [node] : leavesUnder(node);
+          if (box.checked) targets.forEach(l => selected.add(l.id));
+          else targets.forEach(l => selected.delete(l.id));
+          paint();
+        });
+      });
+      paint();
+      document.querySelector('#bm-import-cancel').onclick = closeModal;
+      document.querySelector('#bm-import-go').onclick = async () => {
+        const go = document.querySelector('#bm-import-go');
+        if (go) go.disabled = true;
+        const existing = new Set(bookmarksForCollection(col.id).map(b => b.url));
+        let added = 0, skipped = 0;
+        for (const id of selected) {
+          const node = byId.get(id);
+          if (!node || !node.url) continue;
+          if (existing.has(node.url) || !/^https?:/i.test(node.url)) { skipped++; continue; }
+          await DB.createBookmark(col.id, activeWorkspaceId(), { title: node.title || node.url, url: node.url });
+          existing.add(node.url); added++;
+        }
+        closeModal();
+        await reload();
+        sendMsg('REBUILD_MENUS');
+        toast(added ? `Imported ${added} bookmark${added === 1 ? '' : 's'} into "${col.name}"${skipped ? ` (${skipped} skipped)` : ''}` : 'Nothing new to import — those are already in this collection');
+      };
+    });
+  }
+
+  /* ============ TMDB POSTERS ============ */
+  function parseTmdbQuery(title) {
+    let year = null;
+    let t = String(title || '').trim();
+    const m = t.match(/\((\d{4})\)\s*$/) || t.match(/\s+(\d{4})\s*$/);
+    if (m) { year = m[1]; t = t.slice(0, m.index).trim(); }
+    return { title: t.replace(/\s+/g, ' '), year };
+  }
+  async function tmdbTestKey(key) {
+    try {
+      const r = await fetch('https://api.themoviedb.org/3/configuration?api_key=' + encodeURIComponent(key));
+      return r.ok;
+    } catch (e) { return false; }
+  }
+  async function tmdbApiGet(pathAndQuery) {
+    const key = DB.tmdbKeyOf(STATE);
+    const sep = pathAndQuery.includes('?') ? '&' : '?';
+    const res = await fetch(`https://api.themoviedb.org/3${pathAndQuery}${sep}api_key=${encodeURIComponent(key)}`);
+    if (!res.ok) throw new Error('TMDB ' + res.status);
+    return res.json();
+  }
+  async function tmdbSearch(title) {
+    const data = await tmdbApiGet(`/search/multi?query=${encodeURIComponent(title)}&include_adult=false&language=en-US`);
+    return (data.results || [])
+      .filter(r => (r.media_type === 'movie' || r.media_type === 'tv') && r.poster_path)
+      .slice(0, 12)
+      .map(r => ({
+        id: r.id, mediaType: r.media_type,
+        title: r.title || r.name || title,
+        year: String(r.release_date || r.first_air_date || '').slice(0, 4) || null,
+        posterPath: r.poster_path
+      }));
+  }
+  function tmdbScore(hit, title, year) {
+    const norm = (s) => String(s || '').trim().toLowerCase();
+    let s = 0;
+    if (norm(hit.title) === norm(title)) s += 2;
+    if (year && hit.year === year) s += 2;
+    return s;
+  }
+  function tmdbBestMatch(results, title, year) {
+    if (!results.length) return null;
+    return results.slice().sort((a, b) => tmdbScore(b, title, year) - tmdbScore(a, title, year))[0];
+  }
+  function tmdbPosterUrl(bm, size) {
+    return bm.tmdb && bm.tmdb.posterPath ? `https://image.tmdb.org/t/p/${size || 'w500'}${bm.tmdb.posterPath}` : null;
+  }
+  async function requireTmdbKey() {
+    if (DB.tmdbKeyOf(STATE)) return true;
+    toast('Add your TMDB API key in Settings → Behavior → TMDB first');
+    openSettings();
+    openSettingsTab('behavior');
+    return false;
+  }
+  async function openTmdbPicker(bm) {
+    if (!(await requireTmdbKey())) return;
+    const { title, year } = parseTmdbQuery(bm.title);
+    let results;
+    try { results = await tmdbSearch(title); }
+    catch (e) { toast('TMDB search failed — check your API key / connection'); return; }
+    if (!results.length) { toast(`No TMDB matches for “${title}”`); return; }
+    results.sort((a, b2) => tmdbScore(b2, title, year) - tmdbScore(a, title, year));
+    const body = `
+      <h2>Find TMDB poster</h2>
+      <p class="modal-subtitle">Matches for “${escapeHtml(title)}”${year ? ` (${escapeHtml(year)})` : ''}. Pick one — its poster replaces this bookmark’s tile.</p>
+      <div class="tmdb-pick-list">
+        ${results.map((r, i) => `
+          <button type="button" class="tmdb-pick-row" data-i="${i}">
+            <img class="tmdb-pick-img" src="https://image.tmdb.org/t/p/w92${escapeHtml(r.posterPath)}" alt="" loading="lazy">
+            <span class="tmdb-pick-meta"><span class="tmdb-pick-title">${escapeHtml(r.title)}${r.year ? ` (${escapeHtml(r.year)})` : ''}</span><span class="tmdb-pick-type">${r.mediaType === 'tv' ? 'TV series' : 'Movie'}</span></span>
+          </button>`).join('')}
+      </div>
+      <div class="modal-actions"><button id="tmdb-cancel" class="mini-btn">Cancel</button></div>`;
+    openModal(body, () => {
+      document.querySelector('#tmdb-cancel').onclick = closeModal;
+      document.querySelectorAll('.tmdb-pick-row').forEach(row => {
+        row.onclick = async () => {
+          const hit = results[+row.dataset.i];
+          closeModal();
+          await DB.updateBookmark(bm.id, { tmdb: { id: hit.id, mediaType: hit.mediaType, title: hit.title, year: hit.year, posterPath: hit.posterPath } });
+          await reload();
+          toast(`Poster set from TMDB: “${hit.title}”`);
+        };
+      });
+    });
+  }
+  async function matchCollectionTmdb(col) {
+    if (!(await requireTmdbKey())) return;
+    const bms = bookmarksForCollection(col.id).filter(b => !b.tmdb);
+    if (!bms.length) { toast('Every bookmark in this collection already has a poster'); return; }
+    const handle = toast(`Matching ${bms.length} bookmark${bms.length === 1 ? '' : 's'} with TMDB…`, { type: 'loading', sticky: true });
+    let matched = 0, failed = 0;
+    for (const bm of bms) {
+      try {
+        const { title, year } = parseTmdbQuery(bm.title);
+        const hit = tmdbBestMatch(await tmdbSearch(title), title, year);
+        if (hit) { await DB.updateBookmark(bm.id, { tmdb: { id: hit.id, mediaType: hit.mediaType, title: hit.title, year: hit.year, posterPath: hit.posterPath } }); matched++; }
+        else failed++;
+      } catch (e) { failed++; }
+      handle.update(`Matching with TMDB… ${matched + failed}/${bms.length} matched`, { type: 'loading', sticky: true });
+    }
+    await reload();
+    handle.update(`TMDB matching done: ${matched} matched${failed ? `, ${failed} not found` : ''}`, { type: failed ? 'warning' : 'success', sticky: false });
+  }
+
+  /* ============ STEAMGRIDDB ARTWORK ============ */
+  async function sgdbTestKey(key) {
+    // true = accepted, false = rejected (401/403), null = network/CORS failure
+    try {
+      const r = await fetch('https://www.steamgriddb.com/api/v2/search/autocomplete/portal', { headers: { Authorization: 'Bearer ' + key } });
+      return r.ok;
+    } catch (e) { return null; }
+  }
+  async function sgdbApiGet(path) {
+    const key = DB.steamKeyOf(STATE);
+    const res = await fetch(`https://www.steamgriddb.com/api/v2${path}`, { headers: { Authorization: 'Bearer ' + key } });
+    if (!res.ok) throw new Error('SteamGridDB ' + res.status);
+    const j = await res.json();
+    return j.data;
+  }
+  async function sgdbSearchGames(title) {
+    const data = await sgdbApiGet('/search/autocomplete/' + encodeURIComponent(title));
+    return (data || []).slice(0, 12).map(g => ({ id: g.id, name: g.name }));
+  }
+  async function sgdbGridsFor(gameId) {
+    const data = await sgdbApiGet(`/grids/game/${gameId}?dimensions=600x900`);
+    return (data || []).filter(g => g && g.url).slice(0, 18);
+  }
+  function steamArtwork(bm) {
+    return bm.steam && bm.steam.url ? bm.steam : null;
+  }
+  async function requireSteamKey() {
+    if (DB.steamKeyOf(STATE)) return true;
+    toast('Add your SteamGridDB API key in Settings → Behavior → SteamGridDB first');
+    openSettings();
+    openSettingsTab('behavior');
+    return false;
+  }
+  async function openSteamGridPicker(bm) {
+    if (!(await requireSteamKey())) return;
+    const { title } = parseTmdbQuery(bm.title);
+    let games;
+    try { games = await sgdbSearchGames(title); }
+    catch (e) { toast('SteamGridDB search failed — check your API key / connection'); return; }
+    if (!games.length) { toast(`No SteamGridDB games found for “${title}”`); return; }
+    const body = `
+      <h2>Find SteamGridDB artwork</h2>
+      <p class="modal-subtitle">Games matching “${escapeHtml(title)}”. Pick the game, then pick its artwork.</p>
+      <div class="tmdb-pick-list">
+        ${games.map((g, i) => `
+          <button type="button" class="tmdb-pick-row" data-gi="${i}">
+            <span class="tmdb-pick-meta"><span class="tmdb-pick-title">${escapeHtml(g.name)}</span><span class="tmdb-pick-type">SteamGridDB #${escapeHtml(String(g.id))}</span></span>
+          </button>`).join('')}
+      </div>
+      <div class="modal-actions"><button id="sgdb-cancel" class="mini-btn">Cancel</button></div>`;
+    const wireGameList = () => {
+      document.querySelector('#sgdb-cancel').onclick = closeModal;
+      document.querySelectorAll('.tmdb-pick-row').forEach(row => {
+        row.onclick = async () => {
+          const game = games[+row.dataset.gi];
+          let grids;
+          try { grids = await sgdbGridsFor(game.id); }
+          catch (e) { toast('SteamGridDB artwork lookup failed'); return; }
+          if (!grids.length) { toast(`No artwork found for “${game.name}”`); return; }
+          const box = document.querySelector('#modal-box');
+          box.innerHTML = `
+            <h2>Choose artwork</h2>
+            <p class="modal-subtitle">Artwork for “${escapeHtml(game.name)}”.</p>
+            <div class="sgdb-grid-list">
+              ${grids.map((g, i) => `<button type="button" class="sgdb-grid-pick" data-i="${i}"><img src="${escapeHtml(g.thumb || g.url)}" alt="" loading="lazy"></button>`).join('')}
+            </div>
+            <div class="modal-actions"><button id="sgdb-back" class="mini-btn">Back</button><button id="sgdb-cancel2" class="mini-btn">Cancel</button></div>`;
+          document.querySelector('#sgdb-cancel2').onclick = closeModal;
+          document.querySelector('#sgdb-back').onclick = () => openModal(body, wireGameList);
+          box.querySelectorAll('.sgdb-grid-pick').forEach(btn => {
+            btn.onclick = async () => {
+              const grid = grids[+btn.dataset.i];
+              closeModal();
+              await DB.updateBookmark(bm.id, { steam: { id: game.id, name: game.name, url: grid.url, width: grid.width || null, height: grid.height || null } });
+              await reload();
+              toast(`Artwork set from SteamGridDB: “${game.name}”`);
+            };
+          });
+        };
+      });
+    };
+    openModal(body, wireGameList);
+  }
+  async function matchCollectionSteam(col) {
+    if (!(await requireSteamKey())) return;
+    const bms = bookmarksForCollection(col.id).filter(b => !b.steam);
+    if (!bms.length) { toast('Every bookmark in this collection already has SteamGridDB artwork'); return; }
+    const handle = toast(`Matching ${bms.length} bookmark${bms.length === 1 ? '' : 's'} with SteamGridDB…`, { type: 'loading', sticky: true });
+    let matched = 0, failed = 0;
+    for (const bm of bms) {
+      try {
+        const { title } = parseTmdbQuery(bm.title);
+        const games = await sgdbSearchGames(title);
+        const norm = (s) => String(s || '').trim().toLowerCase();
+        const game = games.find(g => norm(g.name) === norm(title)) || games[0];
+        if (game) {
+          const grid = (await sgdbGridsFor(game.id))[0];
+          if (grid) {
+            await DB.updateBookmark(bm.id, { steam: { id: game.id, name: game.name, url: grid.url, width: grid.width || null, height: grid.height || null } });
+            matched++;
+          } else failed++;
+        } else failed++;
+      } catch (e) { failed++; }
+      handle.update(`Matching with SteamGridDB… ${matched + failed}/${bms.length} matched`, { type: 'loading', sticky: true });
+    }
+    await reload();
+    handle.update(`SteamGridDB matching done: ${matched} matched${failed ? `, ${failed} not found` : ''}`, { type: failed ? 'warning' : 'success', sticky: false });
+  }

@@ -18,6 +18,7 @@
   /* Which workspace's settings are currently painted. Every workspace has its
      own settings, so switching workspace has to re-apply them (see reload()). */
   let appliedWorkspaceId = null;
+  let editMode = false; // layout editing (move/resize) — off in normal mode
   let openDropdownMenus = new Set();
   let SELECTED = new Set();
   let selectMode = false;
@@ -581,7 +582,7 @@
       const boardEl = $('#board');
       if (boardEl) new ResizeObserver(() => {
         if (tileRaf) return;
-        tileRaf = requestAnimationFrame(() => { tileRaf = 0; layoutTileGrids(); });
+        tileRaf = requestAnimationFrame(() => { tileRaf = 0; layoutTileGrids(); if (typeof refreshHandleLayers === 'function') refreshHandleLayers(); });
       }).observe(boardEl);
     }
     wireGlobalEvents();
@@ -674,6 +675,7 @@
     $('#settings-btn').innerHTML = icon('settings');
     $('#new-collection-btn .btn-ic').innerHTML = ICONS.plus;
     $('#add-widget-btn .btn-ic-sm').innerHTML = ICONS.widget;
+    $('#edit-btn .btn-ic-sm').innerHTML = ICONS.edit;
     $('.workspace-btn .chev-ic').innerHTML = ICONS.chevronDown;
     $('#board-switcher-btn .chev-ic').innerHTML = ICONS.chevronDown;
     $('#settings-close-x').innerHTML = icon('close', 'sm');
@@ -747,6 +749,15 @@
     if (reveal) document.documentElement.classList.add('theme-ready');
   }
   /* ============ QUICK TOGGLES ============ */
+  function toggleEditMode() {
+    editMode = !editMode;
+    document.body.classList.toggle('editing', editMode);
+    const btn = $('#edit-btn');
+    if (btn) {
+      btn.classList.toggle('active', editMode);
+      btn.setAttribute('aria-pressed', String(editMode));
+    }
+  }
   async function toggleViewMode() {
     const next = DB.settingsOf(STATE).viewMode === 'grid' ? 'list' : 'grid';
     await DB.updateSettings({ viewMode: next });
@@ -757,10 +768,11 @@
   function wireGlobalEvents() {
     $('#new-collection-btn').onclick = () => openCollectionModal();
     $('#add-widget-btn').onclick = (e) => openAddWidgetMenu(e.currentTarget);
+    $('#edit-btn').onclick = () => toggleEditMode();
     $('#board-switcher-btn').onclick = (e) => openBoardSwitcherMenu(e.currentTarget);
     /* Double-click an empty board cell to place a new collection there. */
     $('#board').addEventListener('dblclick', (e) => {
-      if (e.target !== e.currentTarget) return;
+      if (!editMode || e.target !== e.currentTarget) return;
       const cell = cellFromPoint(e.clientX, e.clientY);
       if (!cell || occupiedByOthers(null).has(cell.x + ',' + cell.y)) return;
       openCollectionModal(null, { cells: [[cell.x, cell.y]] });
@@ -782,8 +794,27 @@
     });
 
 
-    $('#collection-filter-input').addEventListener('input', (e) => { filterQueryFor.collections = e.target.value; renderBoard(); });
 
+    $('#bulk-import-btn').onclick = async () => {
+      const cols = collectionsForActiveWS();
+      const items = cols.map((c) => ({ id: c.id, label: c.name }));
+      items.push({ id: '__new__', label: '+ New collection…' });
+      const pickId = await uiSearchablePicker('Import bookmarks', `Import ${SELECTED.size} bookmark${SELECTED.size === 1 ? '' : 's'} into which collection?`, items, { okLabel: 'Import', placeholder: 'Search collections…' });
+      if (!pickId) return;
+      let targetId = pickId;
+      if (pickId === '__new__') {
+        const name = await uiPrompt('New collection name', '', { okLabel: 'Create', label: 'Name', placeholder: 'Collection name' });
+        if (name === null) return;
+        const col = await DB.createCollection(activeWorkspaceId(), name.trim() || 'Imported bookmarks');
+        targetId = col.id;
+      }
+      const target = (await DB.getState()).collections[targetId];
+      const n = SELECTED.size;
+      await DB.moveBookmarks(Array.from(SELECTED), targetId);
+      SELECTED.clear(); selectMode = false;
+      toast(`Imported ${n} bookmark${n === 1 ? '' : 's'} into "${target ? target.name : 'collection'}"`);
+      await reload();
+    };
     $('#bulk-move-btn').onclick = async () => {
       const cols = collectionsForActiveWS();
       const pickId = await uiSearchablePicker('Move bookmarks', `Move ${SELECTED.size} bookmark${SELECTED.size === 1 ? '' : 's'} to which collection?`, cols.map((c) => ({ id: c.id, label: c.name })), { okLabel: 'Move', placeholder: 'Search collections…' });

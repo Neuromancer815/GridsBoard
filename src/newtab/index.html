@@ -12,11 +12,17 @@
 
 <header class="topbar">
   <div class="topbar-left">
+    <button id="new-collection-btn" class="primary-btn" title="New collection (C)"><span class="btn-ic"></span><span class="btn-label"> New Collection</span></button>
+    <button id="edit-btn" class="mini-btn" title="Edit board layout" aria-pressed="false"><span class="btn-ic-sm"></span><span class="btn-label"> Edit</span></button>
+    <button id="add-widget-btn" class="mini-btn" title="Add widget"><span class="btn-ic-sm"></span><span class="btn-label"> Add Widget</span></button>
     <button id="workspace-btn" class="workspace-btn" title="Switch workspace (W / Shift+W)">
       <span id="workspace-name">Personal</span>
       <span class="chev-ic"></span>
     </button>
     <div id="workspace-menu" class="dropdown-menu hidden"></div>
+    <button id="board-switcher-btn" class="mini-btn board-switcher-btn" title="Switch board (B / Shift+B)">
+      <span id="board-switcher-name">Board 1</span><span class="chev-ic"></span>
+    </button>
   </div>
 
   <div class="topbar-right">
@@ -30,20 +36,13 @@
 
     <!-- Collections view -->
     <div id="view-collections">
-      <div class="main-toolbar">
-        <button id="board-switcher-btn" class="mini-btn board-switcher-btn" title="Switch board (B / Shift+B)">
-          <span id="board-switcher-name">Board 1</span><span class="chev-ic"></span>
-        </button>
-        <button id="new-collection-btn" class="primary-btn" title="New collection (C)"><span class="btn-ic"></span> New Collection</button>
-        <button id="add-widget-btn" class="mini-btn"><span class="btn-ic-sm"></span> Add Widget</button>
-        <input id="collection-filter-input" class="filter-input" type="text" placeholder="Filter collections &amp; bookmarks…">
-        <div id="bulk-bar" class="bulk-bar hidden">
-          <span id="bulk-count">0 selected</span>
-          <button id="bulk-open-btn" class="primary-btn" title="Open in new tabs (Enter)" aria-keyshortcuts="Enter">Open</button>
-          <button id="bulk-move-btn" class="mini-btn">Move to…</button>
-          <button id="bulk-delete-btn" class="mini-btn danger">Delete</button>
-          <button id="bulk-clear-btn" class="mini-btn" title="Cancel selection (Esc)" aria-keyshortcuts="Escape">Cancel</button>
-        </div>
+      <div id="bulk-bar" class="bulk-bar hidden">
+        <span id="bulk-count">0 selected</span>
+        <button id="bulk-open-btn" class="primary-btn" title="Open in new tabs (Enter)" aria-keyshortcuts="Enter">Open</button>
+        <button id="bulk-move-btn" class="mini-btn">Move to…</button>
+        <button id="bulk-import-btn" class="mini-btn">Import to…</button>
+        <button id="bulk-delete-btn" class="mini-btn danger">Delete</button>
+        <button id="bulk-clear-btn" class="mini-btn" title="Cancel selection (Esc)" aria-keyshortcuts="Escape">Cancel</button>
       </div>
       <div id="board" class="board"></div>
     </div>
@@ -289,6 +288,30 @@
                 <div class="switch-desc" id="favicon-cache-info">Icons and previews are cached after they first load.</div>
               </div>
               <button id="favicon-cache-clear" class="mini-btn">Clear cache</button>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-head">
+              <h3>TMDB</h3>
+              <p>Posters for movie &amp; TV bookmarks, fetched from TMDB. Your key stays in this browser — it is never included in backups.</p>
+            </div>
+            <div class="settings-row">
+              <label for="setting-tmdb-key">TMDB API key (v3)</label>
+              <input type="password" id="setting-tmdb-key" class="filter-input" placeholder="Paste your TMDB API key" autocomplete="off" spellcheck="false">
+              <button type="button" class="mini-btn" id="tmdb-test-btn">Test</button>
+              <div class="hint-text">Get a free key at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>. Posters can then be matched per bookmark (⋯ menu) or for a whole collection.</div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-head">
+              <h3>SteamGridDB</h3>
+              <p>Game artwork for game bookmarks, fetched from SteamGridDB. Your key stays in this browser — it is never included in backups.</p>
+            </div>
+            <div class="settings-row">
+              <label for="setting-sgdb-key">SteamGridDB API key</label>
+              <input type="password" id="setting-sgdb-key" class="filter-input" placeholder="Paste your SteamGridDB API key" autocomplete="off" spellcheck="false">
+              <button type="button" class="mini-btn" id="sgdb-test-btn">Test</button>
+              <div class="hint-text">Get a free key at <a href="https://www.steamgriddb.com/profile/api" target="_blank" rel="noopener">steamgriddb.com/profile/api</a>. Artwork can then be matched per bookmark (⋯ menu) or for a whole collection.</div>
             </div>
           </div>
           <div class="settings-group">
