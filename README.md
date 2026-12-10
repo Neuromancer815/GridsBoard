@@ -10,9 +10,9 @@
 **A new tab page for people with too many tabs.**
 
 Bookmarks in color-coded collections · a board of widgets you arrange yourself ·
-workspaces and saved sessions.
+workspaces.
 
-**v2.0.0** · Chrome (MV3) + Firefox (MV2) · one shared codebase
+**v2.0.0** · Firefox (MV2)
 
 </div>
 
@@ -26,20 +26,18 @@ The original MIT license and copyright notice are preserved.
 
 - 🗂️ **Collections** — group bookmarks, drop open tabs straight into one, color
   and pin them, switch a collection between a tile grid and a dense list.
-- 🧩 **Widget board** — drag widgets around a real grid. Leave gaps, resize,
-  span rows, swap anything with anything.
-- 🗂️ **Bookmarks from your browser** — pull your existing Firefox or Chrome
+- 🧩 **Widget board** — an 8-column cell grid (rows grow as needed). Drag widgets
+  by their title bar to place them in any cell, resize from any edge or corner,
+  and shape collections into L, T, U and other non-rectangle footprints.
+- 🗂️ **Bookmarks from your browser** — pull your existing Firefox
   bookmarks in, and sync them to a collection whenever you want.
 - 🗃️ **Workspaces & boards** — separate setups per work/personal, several boards
   inside each, one keystroke to switch.
-- 💾 **Sessions** — save the current window or every window at once, restore into
-  this window or a fresh one, and turn any session into a bookmark collection.
-- 🪦 **Trash** — delete things with a safety net. Empty it when you're ready.
+- 🛟 **Firefox sessions** — use Firefox's own session restore; GridsBoard doesn't save its own.
 - 🧹 **Unload tabs** — strip memory-heavy tabs down to their favicon without
   losing where they were.
-- 🧭 **Command palette** — `Ctrl/⌘ K` to jump to a bookmark, a tab, or any command.
-- ⌨️ **Address bar** — type `tb` then anything to search your bookmarks, tabs, and
-  sessions without leaving the URL bar.
+- ⌨️ **Address bar** — type `tb` then anything to search your bookmarks
+  without leaving the URL bar.
 - 🖱️ **Right-click menu** — add the page, a link, or a selection to GridsBoard.
 - 🎨 **187 themes** — every Monkeytype palette, plus a builder for your own.
 - 🌍 **Downloads, history, and most-visited** as widgets.
@@ -58,25 +56,22 @@ app actually paints from — background, panels, text, muted text, accent, caret
 and the two error colors — and repaints the page live as you drag the pickers or
 type hex values. A contrast readout tells you when the text won't survive the
 background. Saved themes live beside the presets, so they show up in the grid,
-in the Auto light/dark slots, and in the command palette, and they ride along
+in the Auto light/dark slots, and they ride along
 with your JSON export.
 
 ## ⌨️ Shortcuts
 
 | Key | Action |
 | --- | --- |
-| `Ctrl/⌘ K` or `/` | Command palette |
 | `?` | Show this list |
 | `C` | New collection |
 | `V` | Toggle grid / list view |
 | `B` / `⇧B` | Next / previous board |
 | `W` / `⇧W` | Next / previous workspace |
 | `S` | Settings |
-| `G` | Trash (press again to close) |
 | `Esc` | Close dialogs / clear selection |
 
-Two more live in the browser's own shortcut settings (`chrome://extensions/shortcuts`,
-or the Firefox add-on shortcuts page):
+Two more live in Firefox's own shortcut settings:
 
 | Command | Default |
 | --- | --- |
@@ -85,15 +80,9 @@ or the Firefox add-on shortcuts page):
 
 ## 📦 Install
 
-### 🟢 Chrome
-
-1. Clone this repo (or download it)
-2. `chrome://extensions` → turn on **Developer mode**
-3. **Load unpacked** → pick `dist/chrome/`
-
 ### 🦊 Firefox
 
-Build GridsBoard yourself (see below) and load it directly. The upstream
+GridsBoard is Firefox-only. Build it yourself (see below) and load it directly. The upstream
 TabsBoard listing on AMO installs the original extension, not this fork.
 
 1. `about:debugging#/runtime/this-firefox`
@@ -113,30 +102,29 @@ web-ext sign --api-key "$AMO_KEY" --api-secret "$AMO_SECRET" \
 ## 🛠️ Build it yourself
 
 `src/` is the source of truth. `dist/` and the packed `.xpi` are generated and
-gitignored, so build before either install step. You need Node 22+.
+gitignored, so build before installing. You need Node 22+.
 
 ```bash
 npm install            # once: dev tooling only, nothing here ships in the extension
 
-node scripts/build.js chrome     # Chrome (MV3)  -> dist/chrome
 node scripts/build.js firefox    # Firefox (MV2) -> dist/firefox
-node scripts/build.js            # both
+node scripts/build.js            # same
 ```
 
 Each build also checks that every file the manifest and the pages point at is
 present, and leaves tests and tooling out of the package. With
-[`just`](https://just.systems) installed, `just chrome`, `just firefox`,
+[`just`](https://just.systems) installed, `just firefox`,
 `just build` and `just pack-firefox` (a versioned `.xpi`) do the same.
 
 ## 🧪 Development
 
 ```bash
-npm run check      # version/SDK sync + ESLint + cross-file lint + unit tests (what CI runs first)
-npm test           # unit tests only (node:test; storage, search, plugins, themes, migrations)
+npm run check      # version sync + ESLint + cross-file lint + unit tests (what CI runs first)
+npm test           # unit tests only (node:test; storage, search, themes, migrations)
 npm run lint       # ESLint, plus scripts/lint-bundle.js (see below)
-npm run lint:ext   # build both targets and lint them with Mozilla's web-ext
+npm run lint:ext   # build and lint the Firefox target with Mozilla's web-ext
 npm run test:e2e   # browser tests; needs Playwright (below)
-npm run sync       # fix version / SDK-copy drift
+npm run sync       # fix version drift
 ```
 
 Browser tests drive the real new-tab page in Chromium:
@@ -144,7 +132,7 @@ Browser tests drive the real new-tab page in Chromium:
 ```bash
 pip install -r tests/e2e/requirements.txt && playwright install chromium
 python3 tests/e2e/run_all.py              # all of them
-python3 tests/e2e/run_all.py palette      # just the ones whose file name matches
+python3 tests/e2e/run_all.py floating     # just the ones whose file name matches
 ```
 
 A few things worth knowing:
@@ -154,10 +142,9 @@ A few things worth knowing:
   function defined elsewhere. `scripts/lint-bundle.js` concatenates them in load order and
   lints the result, which finds undefined names, unused top-level code and duplicate
   declarations, with the real file and line.
-- **Versions.** The Chrome manifest is the single source of truth. Bump it there, then run
-  `npm run sync` to update the Firefox manifest, `package.json` and the version above. CI
-  fails if they drift. `sdk/tabsboard-widget-sdk.js` is likewise the source for the copy in
-  `examples/hello-widget/`; `npm run sync` refreshes it.
+- **Versions.** The Firefox manifest (`src/manifest.json`) is the single source of truth.
+  Bump it there, then run `npm run sync` to update `package.json` and the version above.
+  CI fails if they drift.
 - **`innerHTML` is ratcheted.** `npm run lint:ext` counts web-ext's "unsafe assignment to
   innerHTML" warnings against `scripts/lint-ext.baseline.json`. The number may go down, not
   up: build new markup with `escapeHtml` or `textContent`.
@@ -166,17 +153,13 @@ A few things worth knowing:
 
 ```
 src/
-  manifest.chrome.json    MV3 manifest (also the version source of truth)
-  manifest.firefox.json   MV2 manifest
-  background/             service worker / background page
+  manifest.json           Firefox MV2 manifest (also the version source of truth)
+  background/             background page
   common/                 storage, themes, icons, search, color utils
   newtab/                 the dashboard UI
   popup/                  toolbar popup
-sdk/                      widget SDK for plugin authors
-examples/                 example plugin widget
-docs/                     plugin protocol and widget docs
 tests/                    unit tests (node:test) and tests/e2e (Playwright)
-scripts/                  build, version/SDK sync, lint tooling
+scripts/                  build, version sync, lint tooling
 dist/                     generated builds
 ```
 

@@ -27,7 +27,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   // ---- 1. fresh install: new layout, nothing flat left in meta
   assert.strictEqual(s.meta.settings, undefined);
   assert.ok(s.workspaces[A].settings && s.workspaces[A].settings.themeId === 'auto');
-  assert.deepStrictEqual(Object.keys(s.meta.globalSettings).sort(), ['customThemes', 'trashBadgeSeen', 'trashRetentionDays']);
+  assert.deepStrictEqual(Object.keys(s.meta.globalSettings).sort(), ['customThemes']);
   assert.strictEqual(DB.settingsOf(s).dashboard.columns, 4);
   // default themes: Iceberg Light / Dark, following the system
   assert.strictEqual(DB.settingsOf(s).themeId, 'auto');
@@ -86,16 +86,14 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
 
   // ---- 4. shared keys are not per workspace
   const themes = [THEME('custom-aaa', 'Mine')];
-  await DB.updateSettings({ customThemes: themes, trashRetentionDays: 30 }, A);
+  await DB.updateSettings({ customThemes: themes }, A);
   s = await DB.getState();
   for (const id of [A, B, C]) {
-    assert.strictEqual(DB.settingsOf(s, id).trashRetentionDays, 30);
     assert.strictEqual(DB.settingsOf(s, id).customThemes.length, 1);
-    assert.strictEqual(s.workspaces[id].settings.trashRetentionDays, undefined, 'not stored on the workspace');
     assert.strictEqual(s.workspaces[id].settings.customThemes, undefined);
   }
-  assert.strictEqual(s.meta.globalSettings.trashRetentionDays, 30);
-  ok('custom themes / trash retention are shared');
+  assert.strictEqual(s.meta.globalSettings.customThemes.length, 1);
+  ok('custom themes are shared');
 
   // ---- 5. nested group merges keep siblings
   await DB.updateSettings({ notifications: { toastLevel: 'off' } }, A);
@@ -107,31 +105,44 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   assert.ok(DB.settingsOf(s, A).notifications.toastMax === 4, 'notification defaults resolved');
   ok('nested settings groups merge');
 
-  // ---- 6. board width and widget defaults are looked up per workspace
-  await DB.updateSettings({ dashboard: { columns: 3 }, clockFormat: '12' }, A);
-  await DB.updateSettings({ dashboard: { columns: 6 }, clockFormat: '24' }, B);
+  // ---- 6. cell grid is 8 wide for every workspace; widget defaults per workspace
+  await DB.updateSettings({ dashboard: { columns: 6 } }, B);
+  await DB.updateSettings({ clockFormat: '12' }, A);
+  await DB.updateSettings({ clockFormat: '24' }, B);
   await DB.setActiveWorkspace(B);                                   // create for A while B is active
   const wa = [];
   for (let i = 0; i < 3; i++) wa.push(await DB.createWidget(A, 'notes'));
   const wb = [];
   for (let i = 0; i < 5; i++) wb.push(await DB.createWidget(B, 'notes'));
   s = await DB.getState();
-  const cellsA = Object.values(s.widgets).filter(w => w.workspaceId === A).map(w => w.col);
-  const cellsB = Object.values(s.widgets).filter(w => w.workspaceId === B).map(w => w.col);
-  assert.ok(Math.max(...cellsA) <= 3, 'A (3 cols) never places beyond column 3: ' + cellsA);
-  assert.ok(Math.max(...cellsB) === 5 || Math.max(...cellsB) === 6, 'B (6 cols) uses wider rows: ' + cellsB);
+  for (const w of [...wa, ...wb]) {
+    const cells = DB.normalizeCells(s.widgets[w.id]);
+    assert.strictEqual(cells.length, 1, 'new widgets start as a single cell');
+    assert.ok(cells[0][0] >= 0 && cells[0][0] < 8, 'cell inside the 8-column board');
+  }
+  const placedA = new Set(wa.map(w => DB.normalizeCells(s.widgets[w.id])[0].join(',')));
+  assert.strictEqual(placedA.size, 3, 'A widgets occupy distinct cells');
   assert.strictEqual((await DB.createWidget(A, 'clock')).format, '12');
   assert.strictEqual((await DB.createWidget(B, 'clock')).format, '24');
-  // moving into a column only the wider workspace has
+  // moving to a far cell (rows are dynamic) works; overlap and off-board are refused
   const nb = wb[wb.length - 1];
-  await DB.moveWidgetTo(nb.id, 9, 6);
+  assert.strictEqual(await DB.moveWidgetTo(nb.id, [[7, 8]]), true);
   s = await DB.getState();
-  assert.strictEqual(s.widgets[nb.id].col, 6);
+  assert.deepStrictEqual(DB.normalizeCells(s.widgets[nb.id]), [[7, 8]]);
   const na = wa[0];
-  await DB.moveWidgetTo(na.id, 9, 6);
+  assert.strictEqual(await DB.moveWidgetTo(na.id, [[7, 8]]), true, 'same cell on another workspace board is fine');
+  assert.strictEqual(await DB.moveWidgetTo(wb[0].id, [[7, 8]]), false, 'overlap refused');
+  assert.strictEqual(await DB.moveWidgetTo(na.id, [[8, 0]]), false, 'off-board refused');
   s = await DB.getState();
-  assert.strictEqual(s.widgets[na.id].col, 3, 'clamped to A\'s 3 columns');
-  ok('column count + widget defaults follow the widget\'s workspace');
+  assert.deepStrictEqual(DB.normalizeCells(s.widgets[na.id]), [[7, 8]]);
+  ok('8-column cell grid + widget defaults follow the widget\'s workspace');
+  // legacy overlaps (two widgets claiming one cell) repair first-fit, shapes kept
+  await DB.updateWidget(wa[1].id, { cells: DB.normalizeCells(s.widgets[wa[0].id]) });
+  await DB.repairBoardCells();
+  s = await DB.getState();
+  const repaired = DB.normalizeCells(s.widgets[wa[1].id]).map(c => c.join(','));
+  const kept = DB.normalizeCells(s.widgets[wa[0].id]).map(c => c.join(','));
+  assert.ok(!repaired.some(c => kept.includes(c)), 'overlap repaired to a free cell');
 
   // ---- 7. copy / reset / replace
   await DB.updateSettings({ themeId: 'nord', density: 'dense', borders: false }, A);
@@ -146,7 +157,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   s = await DB.getState();
   assert.strictEqual(DB.settingsOf(s, C).density, 'comfortable');
   assert.strictEqual(DB.settingsOf(s, C).darkThemeId, 'iceberg_dark', 'reset restores the default themes');
-  assert.strictEqual(DB.settingsOf(s, C).trashRetentionDays, 30, 'shared settings survive a reset');
+  assert.strictEqual(DB.settingsOf(s, C).customThemes.length, 1, 'shared settings survive a reset');
   assert.strictEqual(DB.settingsOf(s, A).density, 'dense', 'other workspaces untouched');
   await DB.replaceWorkspaceSettings(C, before);                      // the Undo path
   s = await DB.getState();
@@ -175,7 +186,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   ok('workspace delete + unknown id');
 
   // ---- 10. export carries every workspace's settings, in full
-  await DB.updateSettings({ customThemes: [THEME('custom-bbb', 'Teal')], trashRetentionDays: 7 });
+  await DB.updateSettings({ customThemes: [THEME('custom-bbb', 'Teal')] });
   await DB.updateSettings({ themeId: 'custom-bbb', dashboard: { columns: 5 } }, A);
   const json = await DB.exportJSON();
   const file = JSON.parse(json);
@@ -185,8 +196,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   assert.strictEqual(file.workspaces[A].settings.dashboard.columns, 5);
   assert.strictEqual(file.workspaces[B].settings.dashboard.columns, 6);
   assert.ok(file.workspaces[B].settings.notifications.toastMax === 4, 'written out in full, not sparse');
-  assert.strictEqual(file.workspaces[A].settings.trashRetentionDays, undefined);
-  assert.strictEqual(file.meta.globalSettings.trashRetentionDays, 7);
+  assert.strictEqual(file.workspaces[A].settings.customThemes, undefined);
   assert.strictEqual(file.meta.globalSettings.customThemes[0].id, 'custom-bbb');
   ok('export includes per-workspace + shared settings');
 
@@ -270,7 +280,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   const wsIdA = Object.keys(wide.workspaces).find(id => wide.workspaces[id].name === 'Personal');
   const boardsA = Object.values(wide.boards).filter(b => b.workspaceId === wsIdA).map(b => b.id);
   const placed = Object.values(wide.widgets).filter(w => boardsA.includes(w.boardId));
-  placed.forEach((w, i) => { w.row = 2; w.col = 1 + (i % 5); });       // a layout with an open row above
+  placed.forEach((w, i) => { w.row = 2; w.col = 1 + (i % 5); delete w.cells; });       // legacy rect layout with an open row above
   await DB.importJSON(JSON.stringify(wide), 'merge');
   s = await DB.getState();
   const iPers = Object.values(s.workspaces).find(w => w.name === 'Personal' && w.id !== s.meta.activeWorkspaceId);
@@ -281,20 +291,20 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
 
   // ---- 15. replace import, with and without settings
   await DB.clearAll();
-  await DB.updateSettings({ themeId: 'monokai', density: 'spacious', trashRetentionDays: 90 });
+  await DB.updateSettings({ themeId: 'monokai', density: 'spacious', customThemes: [THEME('custom-keep', 'Keep')] });
   const keep = await DB.importJSON(json, 'replace', { settings: false });
   s = await DB.getState();
   assert.strictEqual(keep.mode, 'replace');
   assert.strictEqual(Object.keys(s.workspaces).length, Object.keys(file.workspaces).length);
   for (const w of Object.values(s.workspaces)) assert.strictEqual(DB.settingsOf(s, w.id).density, 'spacious', 'current look kept');
-  assert.strictEqual(DB.settingsOf(s).trashRetentionDays, 90, 'current shared settings kept');
+  assert.deepStrictEqual(DB.settingsOf(s).customThemes.map(x => x.id), ['custom-keep'], 'current shared settings kept');
   assert.ok(s.workspaces[s.meta.activeWorkspaceId], 'active workspace is valid');
   await DB.importJSON(json, 'replace');
   s = await DB.getState();
   assert.strictEqual(s.meta.activeWorkspaceId, file.meta.activeWorkspaceId);
   assert.strictEqual(DB.settingsOf(s, A).dashboard.columns, 5);
   assert.strictEqual(DB.settingsOf(s, B).dashboard.columns, 6);
-  assert.strictEqual(DB.settingsOf(s).trashRetentionDays, 7);
+  assert.deepStrictEqual(DB.settingsOf(s).customThemes.map(x => x.id), ['custom-bbb']);
   assert.strictEqual(s.version, 1);
   ok('replace import (settings kept / restored)');
 
@@ -310,13 +320,12 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   // ---- 17. old-format backups (one flat meta.settings) still import
   const old = {
     version: 1,
-    meta: { activeWorkspaceId: 'ow', settings: { themeId: 'gruvbox', density: 'compact', dashboard: { columns: 5 }, trashRetentionDays: 14, customThemes: [THEME('custom-old', 'Old')], showPreviews: false } },
+    meta: { activeWorkspaceId: 'ow', settings: { themeId: 'gruvbox', density: 'compact', dashboard: { columns: 5 }, customThemes: [THEME('custom-old', 'Old')], showPreviews: false } },
     workspaces: { ow: { id: 'ow', name: 'Legacy', order: 0, activeBoardId: 'ob' }, ow2: { id: 'ow2', name: 'Legacy 2', order: 1, activeBoardId: 'ob2' } },
     boards: { ob: { id: 'ob', workspaceId: 'ow', name: 'B', order: 0 }, ob2: { id: 'ob2', workspaceId: 'ow2', name: 'B', order: 0 } },
     collections: { oc: { id: 'oc', workspaceId: 'ow', name: 'C', order: 0 } },
     widgets: { owd: { id: 'owd', workspaceId: 'ow', boardId: 'ob', type: 'collection', collectionId: 'oc', span: 1, rowSpan: 1 } },
     bookmarks: { obm: { id: 'obm', collectionId: 'oc', workspaceId: 'ow', title: 'T', url: 'https://old.example', order: 0 } },
-    sessions: {}, trash: {}
   };
   const oi = DB.inspectBackup(JSON.stringify(old));
   assert.strictEqual(oi.hasSettings, true);
@@ -333,12 +342,11 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
     assert.strictEqual(DB.settingsOf(s, w.id).dashboard.columns, 5);
     assert.strictEqual(DB.settingsOf(s, w.id).showPreviews, false);
   }
-  assert.strictEqual(DB.settingsOf(s).trashRetentionDays, 0, 'merge never changes shared policy');
   assert.strictEqual(DB.settingsOf(s).customThemes.length, 1, 'legacy custom themes join the library');
   assert.strictEqual(DB.settingsOf(s, R).density, 'comfortable', 'existing workspace untouched');
   await DB.importJSON(JSON.stringify(old), 'replace');
   s = await DB.getState();
-  assert.strictEqual(DB.settingsOf(s).trashRetentionDays, 14);
+  assert.deepStrictEqual(DB.settingsOf(s).customThemes.map(x => x.id), ['custom-old']);
   assert.strictEqual(DB.settingsOf(s, 'ow').themeId, 'gruvbox');
   assert.strictEqual(s.meta.settings, undefined);
   ok('pre-per-workspace backups import (merge + replace)');
@@ -352,7 +360,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
     notifications: { toastLevel: 'loud', toastMax: 5000, toastProgress: false },
     unknownKey: 1,  floatingBars: 'yes please'
   };
-  evil.meta.globalSettings = { customThemes: [{ id: 'not-custom', name: 'x' }, { id: 'custom-ok', name: 'Ok', bg: 'red', main: '#abc' }], trashRetentionDays: -5 };
+  evil.meta.globalSettings = { customThemes: [{ id: 'not-custom', name: 'x' }, { id: 'custom-ok', name: 'Ok', bg: 'red', main: '#abc' }] };
   await DB.clearAll();
   await DB.importJSON(JSON.stringify(evil), 'replace');
   s = await DB.getState();
@@ -369,7 +377,7 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   assert.strictEqual(es.notifications.toastMax, 4);
   assert.strictEqual(es.notifications.toastProgress, false, 'valid values in the same group survive');
     assert.strictEqual(s.workspaces[wid].settings.unknownKey, undefined);
-  assert.strictEqual(es.trashRetentionDays, 0);
+  assert.strictEqual(es.trashRetentionDays, undefined, 'removed shared keys are dropped');
   assert.deepStrictEqual(es.customThemes.map(t => t.id), ['custom-ok']);
   assert.strictEqual(es.customThemes[0].bg, undefined, 'non-hex colour dropped');
   assert.strictEqual(es.customThemes[0].main, '#abc');
@@ -383,13 +391,13 @@ const ok = (name) => console.log(`${++n} ${name} ok`);
   await Promise.all([
     DB.updateSettings({ density: 'dense' }, W1), DB.updateSettings({ density: 'spacious' }, W2),
     DB.updateSettings({ dashboard: { columns: 5 } }, W1), DB.updateSettings({ dashboard: { columns: 3 } }, W2),
-    DB.updateSettings({ trashRetentionDays: 30 }), DB.updateSettings({ notifications: { toastLevel: 'off' } }, W1)
+    DB.updateSettings({ customThemes: [THEME('custom-conc', 'Conc')] }), DB.updateSettings({ notifications: { toastLevel: 'off' } }, W1)
   ]);
   s = await DB.getState();
   assert.strictEqual(DB.settingsOf(s, W1).density, 'dense'); assert.strictEqual(DB.settingsOf(s, W2).density, 'spacious');
   assert.strictEqual(DB.settingsOf(s, W1).dashboard.columns, 5); assert.strictEqual(DB.settingsOf(s, W2).dashboard.columns, 3);
   assert.strictEqual(DB.settingsOf(s, W1).notifications.toastLevel, 'off'); assert.strictEqual(DB.settingsOf(s, W2).notifications.toastLevel, 'all');
-  assert.strictEqual(DB.settingsOf(s).trashRetentionDays, 30);
+  assert.deepStrictEqual(DB.settingsOf(s).customThemes.map(x => x.id), ['custom-conc']);
   ok('concurrent settings writes');
 
   // ---- 20. only the touched workspace row is rewritten; change signal fires

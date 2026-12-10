@@ -19,19 +19,218 @@
      own settings, so switching workspace has to re-apply them (see reload()). */
   let appliedWorkspaceId = null;
   let openDropdownMenus = new Set();
-  let OPEN_TABS = [];
   let SELECTED = new Set();
   let selectMode = false;
   let bmDropIndicator = null;
-  let currentNav = 'collections'; // 'collections' | 'sessions'
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
   const icon = (name, cls) => `<span class="icon ${cls || ''}">${ICONS[name] || ''}</span>`;
 
+  /* ============ OVERLAYS & DIALOGS (shared UI plumbing) ============ */
+  const _overlayKeydowns = new Map();
+  const _overlayBackdrops = new Map();
+  const _overlayClosers = new Map(); // overlay id -> close fn (covers cleanup)
+  function registerOverlayCloser(id, fn) { _overlayClosers.set(id, fn); }
+  function showOverlay(id) {
+    const el = $(id);
+    if (!el) return;
+    el.classList.remove('hidden');
+    if (!_overlayBackdrops.has(id)) {
+      const onBackdrop = (e) => {
+        if (e.target !== el) return; // only clicks on the scrim itself close it
+        const closer = _overlayClosers.get(id);
+        if (closer) closer(); else hideOverlay(id);
+      };
+      _overlayBackdrops.set(id, onBackdrop);
+      el.addEventListener('click', onBackdrop);
+    }
+    if (!_overlayKeydowns.has(id)) {
+      _overlayKeydowns.set(id, document.activeElement);
+      const onKey = (e) => {
+        if (e.key !== 'Tab') return;
+        const focusables = el.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
+        if (!focusables.length) return;
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || !el.contains(active))) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && (active === last || !el.contains(active))) { e.preventDefault(); first.focus(); }
+      };
+      document.addEventListener('keydown', onKey, true);
+      el._tdbTrap = onKey;
+    }
+    const firstFocusable = el.querySelector('input, button:not([disabled]), select, textarea');
+    if (firstFocusable) firstFocusable.focus();
+  }
+  function hideOverlay(id) {
+    const el = $(id);
+    if (!el) return;
+    el.classList.add('hidden');
+    if (_overlayBackdrops.has(id)) {
+      el.removeEventListener('click', _overlayBackdrops.get(id));
+      _overlayBackdrops.delete(id);
+    }
+    if (_overlayKeydowns.has(id)) {
+      document.removeEventListener('keydown', el._tdbTrap, true);
+      delete el._tdbTrap;
+      const opener = _overlayKeydowns.get(id);
+      if (opener && opener !== document.body && document.contains(opener) && opener.focus) opener.focus();
+      _overlayKeydowns.delete(id);
+    }
+  }
+
+  function openModal(html, afterMount, extraClass) {
+    $('#modal-box').className = 'modal' + (extraClass ? ' ' + extraClass : '');
+    $('#modal-box').innerHTML = html;
+    showOverlay('#modal-overlay');
+    afterMount && afterMount();
+  }
+  function closeModal() { hideOverlay('#modal-overlay'); }
+
+  /* ============ CUSTOM CONFIRM / PROMPT / ALERT ============
+     Native confirm()/prompt()/alert() block the extension's background services
+     in Firefox, so every call site drives these styled dialogs instead. They
+     reuse the generic #modal-overlay and resolve as promises:
+     uiConfirm -> boolean, uiPrompt -> string | null. */
+  function openDialog(opts) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const hasInput = opts.inputValue !== undefined;
+      const hasCancel = opts.cancelLabel !== null && !(opts.okOnly);
+      const html = `
+        ${opts.title ? `<h2>${escapeHtml(opts.title)}</h2>` : ''}
+        ${opts.message ? `<p class="dialog-message">${escapeHtml(opts.message)}</p>` : ''}
+        ${opts.details ? `<div class="dialog-details">${escapeHtml(opts.details)}</div>` : ''}
+        ${hasInput ? `<div class="field">${opts.label ? `<label for="dialog-input">${escapeHtml(opts.label)}</label>` : ''}<input type="text" id="dialog-input" value="${escapeHtml(opts.inputValue)}" placeholder="${escapeHtml(opts.placeholder || '')}"></div>` : ''}
+        <div class="modal-actions">
+          ${hasCancel ? `<button type="button" class="mini-btn" id="dialog-cancel" title="Cancel (Esc)">${escapeHtml(opts.cancelLabel || 'Cancel')}</button>` : ''}
+          <button type="button" class="mini-btn${opts.danger ? ' danger' : ''}" id="dialog-ok" title="${escapeHtml(opts.okLabel || 'OK')} (Enter)">${escapeHtml(opts.okLabel || 'OK')}</button>
+        </div>`;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onKey, true);
+        registerOverlayCloser('modal-overlay', closeModal);
+        hideOverlay('#modal-overlay');
+        resolve(val);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') finish(hasInput ? null : false); };
+      $('#modal-box').className = 'modal';
+      $('#modal-box').innerHTML = html;
+      registerOverlayCloser('modal-overlay', () => finish(hasInput ? null : false));
+      showOverlay('#modal-overlay');
+      const okBtn = $('#dialog-ok');
+      okBtn.onclick = () => finish(hasInput ? $('#dialog-input').value : (opts.okOnly ? undefined : true));
+      if (hasInput) {
+        const input = $('#dialog-input');
+        input.focus(); input.select();
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(input.value); } });
+      } else {
+        okBtn.focus();
+      }
+      if (hasCancel) $('#dialog-cancel').onclick = () => finish(hasInput ? null : false);
+      document.addEventListener('keydown', onKey, true);
+    });
+  }
+  function uiConfirm(message, opts) { return openDialog(Object.assign({ title: 'Are you sure?', message, okLabel: 'OK' }, opts || {})); }
+  function uiPrompt(message, inputValue, opts) {
+    const o = opts || {};
+    return openDialog({
+      title: o.title !== undefined ? o.title : (message || 'Enter a value'),
+      okLabel: o.okLabel || 'Save',
+      cancelLabel: o.cancelLabel !== undefined ? o.cancelLabel : 'Cancel',
+      message: o.message, // optional helper text under the heading (default: none)
+      details: o.details,
+      placeholder: o.placeholder,
+      label: o.label,
+      danger: o.danger,
+      inputValue
+    });
+  }
+
+  /* Searchable item picker: filter box + click/arrow-key-selectable list.
+     uiSearchablePicker(title, message, items[], opts) -> picked item id | null.
+     items: [{ id, label }]. */
+  function uiSearchablePicker(title, message, items, opts) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let query = '';
+      let highlight = 0;
+      const o = opts || {};
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onEscapeCapture, true);
+        registerOverlayCloser('modal-overlay', closeModal);
+        hideOverlay('#modal-overlay');
+        resolve(val);
+      };
+      const onEscapeCapture = (e) => { if (e.key === 'Escape') finish(null); };
+      $('#modal-box').className = 'modal';
+      $('#modal-box').innerHTML = `
+        ${title ? `<h2>${escapeHtml(title)}</h2>` : ''}
+        ${message ? `<p class="dialog-message">${escapeHtml(message)}</p>` : ''}
+        <div class="field"><input type="text" id="dialog-filter" class="filter-input" placeholder="${escapeHtml(o.placeholder || 'Search…')}" value="${escapeHtml(query)}" autocomplete="off"></div>
+        <div class="picker-list" id="dialog-picker-list"></div>
+        <div class="modal-actions">
+          <button type="button" class="mini-btn" id="dialog-cancel" title="Cancel (Esc)">${escapeHtml(o.cancelLabel || 'Cancel')}</button>
+          <button type="button" class="mini-btn" id="dialog-ok" title="${escapeHtml(o.okLabel || 'OK')} (Enter)">${escapeHtml(o.okLabel || 'OK')}</button>
+        </div>`;
+      const listEl = $('#dialog-picker-list');
+      const filterEl = $('#dialog-filter');
+      const render = () => {
+        const q = query.trim().toLowerCase();
+        const shown = items.filter((it) => !q || it.label.toLowerCase().includes(q));
+        if (!shown.length) { listEl.innerHTML = '<div class="picker-empty">No matches</div>'; highlight = -1; return; }
+        highlight = Math.max(0, Math.min(highlight, shown.length - 1));
+        listEl.innerHTML = shown.map((it, i) =>
+          `<button type="button" class="picker-row${i === highlight ? ' active' : ''}" data-id="${escapeHtml(it.id)}"><span class="picker-ic">${ICONS.layers}</span><span class="picker-label">${escapeHtml(it.label)}</span></button>`
+        ).join('');
+        listEl.querySelectorAll('.picker-row').forEach((row) => { row.onclick = () => finish(row.dataset.id); });
+        listEl.scrollTop = 0;
+      };
+      const move = () => {
+        const rows = listEl.querySelectorAll('.picker-row');
+        if (rows.length) rows[highlight].click();
+      };
+      const onNav = (e) => {
+        const rows = listEl.querySelectorAll('.picker-row');
+        if (!rows.length) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); highlight = (highlight + 1) % rows.length; }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); highlight = (highlight - 1 + rows.length) % rows.length; }
+        else if (e.key === 'Enter') { e.preventDefault(); rows[highlight].click(); return; }
+        else return;
+        rows.forEach((r, i) => r.classList.toggle('active', i === highlight));
+      };
+      filterEl.addEventListener('input', () => { query = filterEl.value; highlight = 0; render(); });
+      filterEl.addEventListener('keydown', onNav);
+      listEl.addEventListener('keydown', onNav);
+      $('#dialog-cancel').onclick = () => finish(null);
+      $('#dialog-ok').onclick = () => move();
+      registerOverlayCloser('modal-overlay', () => finish(null));
+      showOverlay('#modal-overlay');
+      render();
+      filterEl.focus();
+      document.addEventListener('keydown', onEscapeCapture, true);
+    });
+  }
+
+  function themeChipColors(t) { return [t.bg, t.main, t.caret, t.sub, t.subAlt, t.text]; }
+  async function jumpToWorkspace(wsId) {
+    await DB.setActiveWorkspace(wsId);
+    await reload();
+  }
+  async function jumpToBoard(boardId) {
+    if (boardsForActiveWS().some(b => b.id === boardId)) {
+      await DB.setActiveBoard(activeWorkspaceId(), boardId);
+      await reload();
+    }
+  }
+
+
   /* ---------- Keyboard shortcut labels ----------
-     One source of truth for the help dialog, button tooltips, and the palette
+     One source of truth for the help dialog and button tooltips
      hint. Mac users get the symbols their keyboards actually show; everyone
      else gets Ctrl/Shift/Alt words. */
   const IS_MAC = /Mac|iPhone|iPad|iPod/.test(
@@ -41,8 +240,6 @@
   const MOD_KEY = IS_MAC ? '⌘' : 'Ctrl';
   const SHIFT_KEY = IS_MAC ? '⇧' : 'Shift';
   const SHORTCUTS = {
-    palette: [MOD_KEY, 'K'],
-    paletteAlt: ['/'],
     quickAdd: [MOD_KEY, SHIFT_KEY, 'A'],
     newCollection: ['C'],
     viewMode: ['V'],
@@ -51,13 +248,11 @@
     nextWorkspace: ['W'],
     prevWorkspace: [SHIFT_KEY, 'W'],
     settings: ['S'],
-    trash: ['G'],
     help: ['?'],
     escape: ['Esc']
   };
   /* Rows in the shortcuts dialog: label + one or more key combinations. */
   const SHORTCUT_HELP = [
-    ['Command palette', [SHORTCUTS.palette, SHORTCUTS.paletteAlt]],
     ['New collection', [SHORTCUTS.newCollection]],
     ['Toggle grid / list view', [SHORTCUTS.viewMode]],
     ['Next board', [SHORTCUTS.nextBoard]],
@@ -65,7 +260,6 @@
     ['Next workspace', [SHORTCUTS.nextWorkspace]],
     ['Previous workspace', [SHORTCUTS.prevWorkspace]],
     ['Open settings', [SHORTCUTS.settings]],
-    ['Open trash', [SHORTCUTS.trash]],
     ['Show shortcuts', [SHORTCUTS.help]],
     ['Close dialogs / clear selection', [SHORTCUTS.escape]]
   ];
@@ -90,18 +284,13 @@
     node.setAttribute('aria-keyshortcuts', shortcutAria(combos));
   }
   function applyShortcutHints() {
-    setShortcutHint('#search-trigger', 'Command palette', [SHORTCUTS.palette, SHORTCUTS.paletteAlt]);
     setShortcutHint('#workspace-btn', 'Switch workspace', [SHORTCUTS.nextWorkspace, SHORTCUTS.prevWorkspace]);
     setShortcutHint('#board-switcher-btn', 'Switch board', [SHORTCUTS.nextBoard, SHORTCUTS.prevBoard]);
     setShortcutHint('#new-collection-btn', 'New collection', [SHORTCUTS.newCollection]);
     setShortcutHint('#shortcuts-btn', 'Keyboard shortcuts', [SHORTCUTS.help]);
-    setShortcutHint('#trash-btn', 'Open trash', [SHORTCUTS.trash]);
     setShortcutHint('#settings-btn', 'Settings', [SHORTCUTS.settings]);
     setShortcutHint('#settings-close-x', 'Close settings', [SHORTCUTS.escape]);
     setShortcutHint('#shortcuts-close-x', 'Close shortcuts', [SHORTCUTS.escape]);
-    setShortcutHint('#trash-close-btn', 'Close trash', [SHORTCUTS.escape]);
-    const searchKbd = $('#search-shortcut-kbd');
-    if (searchKbd) searchKbd.textContent = shortcutText([SHORTCUTS.palette]);
   }
 
   function sendMsg(type, payload = {}) {
@@ -110,7 +299,6 @@
 
   /* ---------- Toasts ----------
      toast(message)                                   plain notice
-     toast(message, 'View trash', fn)                 with an action button (legacy form)
      toast(message, { type, action:{label,fn}, sticky, duration })
      Returns a handle { update(message, opts), dismiss() } so a long task can show
      progress in ONE toast and finish it as success/error instead of stacking.
@@ -352,15 +540,12 @@
     list.sort((a, b) => (b.pinned - a.pinned) || (a.order - b.order));
     return list;
   }
-  function sessionsForActiveWS() {
-    return Object.values(STATE.sessions).filter(s => s.workspaceId === activeWorkspaceId()).sort((a, b) => b.createdAt - a.createdAt);
-  }
   /* Best icon src for a page right now (cached copy if we have one, else a
      provider URL, else a generated letter tile). Never empty, never broken. */
   /* Ready-made <img> markup with the cache + fallback chain wired in. */
   function favImg(pageUrl, stored, cls) { return Favicons.img(pageUrl, stored, cls); }
 
-  /* Fuzzy matcher for the command palette: query characters must appear in
+  /* Fuzzy matcher: query characters must appear in
      order in the target (not necessarily adjacent), so "gcal" matches "Google
      Calendar" and skipped letters still find things. Returns null when the
      query isn't a subsequence, or { score, indices } — indices are the matched
@@ -381,14 +566,13 @@
   }
   /* ============ INIT ============ */
   async function boot() {
+    await DB.repairBoardCells(); // fix any legacy overlaps from the old auto-flow layout
     STATE = await DB.getState();
     await Favicons.init(DB.settingsOf(STATE).faviconSource);
-    // Previews for bookmarks that are gone (and not restorable from the trash) are dead weight.
-    { const trashed = JSON.stringify(STATE.trash || {}); Thumbs.gc(id => !!STATE.bookmarks[id] || trashed.includes(id)); }
+    // Previews for bookmarks that no longer exist are dead weight.
+    Thumbs.gc(id => !!STATE.bookmarks[id]);
     injectStaticIcons();
     applySettings(false);
-    initPlugins(); // before the first render so frames created by it get observed
-    await refreshOpenTabs();
     renderAll();
     document.documentElement.classList.add('theme-ready');
     wireGlobalEvents();
@@ -402,21 +586,15 @@
       Favicons.setSource(DB.settingsOf(STATE).faviconSource);
       scheduleRender();
       applySettings();
-      // A change made elsewhere (another tab, the palette, a workspace switch)
+      // A change made elsewhere (another tab, a workspace switch)
       // while Settings is open: keep its controls and the workspace picker honest.
       if (!$('#settings-overlay').classList.contains('hidden') && !themeBuilder) { renderThemeGrids(); syncSettingsUI(); }
     });
     chrome.runtime.onMessage.addListener((msg) => {
-      // Keep command-palette tab results current.
-      if (msg && msg.type === 'TABS_CHANGED') {
-        (async () => {
-          await refreshOpenTabs();
-        })();
-      }
       // Background pushes this whenever the browser's download list changes,
       // so the downloads widget mirrors it live without any polling timer. We
       // re-render only when a downloads card is actually on the active board.
-      if (msg && msg.type === 'DOWNLOADS_CHANGED' && currentNav === 'collections' &&
+      if (msg && msg.type === 'DOWNLOADS_CHANGED' &&
         widgetsForActiveWS().some(w => w.type === 'downloads')) {
         renderBoard();
       }
@@ -455,12 +633,10 @@
     });
   }
 
-  /* Deep links from the omnibox (and elsewhere): "#view=sessions" jumps to
-     the Sessions view; "#col=<id>" jumps to the board tab for that
+  /* Deep links from the omnibox (and elsewhere): "#col=<id>" jumps to the board tab for that
      collection widget and flashes it. */
   function handleDeepLink() {
     const hash = location.hash || '';
-    if (hash.indexOf('view=sessions') !== -1) switchNav('sessions');
     const colId = (hash.match(/col=([^&]+)/) || [])[1];
     if (!colId) return;
     const wid = Object.values(STATE.widgets).filter(w => w.type === 'collection' && w.collectionId === colId)[0];
@@ -477,29 +653,18 @@
     });
   }
 
-  async function refreshOpenTabs() {
-    const res = await sendMsg('GET_OPEN_TABS');
-    OPEN_TABS = (res && res.tabs) || [];
-  }
 
   function renderAll() {
     renderWorkspaceBar();
-    updateTrashBadge();
-    if (currentNav === 'collections') renderBoard();
-    else renderSessionsPage();
+    renderBoard();
   }
 
   /* ============ STATIC ICON INJECTION (buttons whose icon never changes) ============ */
   function injectStaticIcons() {
-    $('#nav-collections-btn .nav-ic').innerHTML = ICONS.layers;
-    $('#nav-sessions-btn .nav-ic').innerHTML = ICONS.briefcase;
-    $('#search-trigger .search-ic').innerHTML = ICONS.search;
     $('#shortcuts-btn').innerHTML = icon('keyboard');
-    $('#trash-btn').prepend(el('span', 'icon', ICONS.trash));
     $('#settings-btn').innerHTML = icon('settings');
     $('#new-collection-btn .btn-ic').innerHTML = ICONS.plus;
     $('#add-widget-btn .btn-ic-sm').innerHTML = ICONS.widget;
-    $('#save-window-session-btn .btn-ic').innerHTML = ICONS.save;
     $('.workspace-btn .chev-ic').innerHTML = ICONS.chevronDown;
     $('#board-switcher-btn .chev-ic').innerHTML = ICONS.chevronDown;
     $('#settings-close-x').innerHTML = icon('close', 'sm');
@@ -526,17 +691,9 @@
     if (self.Favicons) Favicons.refreshTheme();
   }
 
-  /* Live theme preview (MonkeyType-style): pointing at / arrowing onto a theme
-     in the command palette or theme picker applies it instantly without
-     saving. Choosing it commits; leaving without choosing reverts. */
-  let themePreviewing = false;
-  function previewTheme(themeId) {
-    if (!themeId) return;
-    const s = DB.settingsOf(STATE);
-    previewPalette(Themes.resolveTheme(themeId, s.lightThemeId, s.darkThemeId, s.customThemes));
-  }
-  /* Same, but straight from a palette object — the theme builder previews the
+  /* Live theme preview: the theme builder previews the
      colors it is editing before the theme has an id to be looked up by. */
+  let themePreviewing = false;
   function previewPalette(palette) {
     if (!palette) return;
     themePreviewing = true;
@@ -555,9 +712,6 @@
     applyThemeColors(Themes.resolveTheme(s.themeId, s.lightThemeId, s.darkThemeId, s.customThemes));
     applyToastRegionPrefs();
     const r = document.documentElement.style;
-    r.setProperty('--board-cols', String((s.dashboard && s.dashboard.columns) || 4));
-    const DENSITY_ROW_MIN = { spacious: '224px', comfortable: '200px', compact: '168px', dense: '150px' };
-    r.setProperty('--board-row-min', DENSITY_ROW_MIN[s.density] || '200px');
     /* Dense layers on top of Compact: it only has to describe the extra step,
        so the compact block above stays the single source for both. */
     const density = s.density || 'comfortable';
@@ -573,9 +727,7 @@
     const defaultStack = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
     r.setProperty('--fb-font', s.interfaceFont ? `"${s.interfaceFont}", ${defaultStack}` : defaultStack);
     [
-      ['#search-trigger', s.showTopbarSearch !== false],
       ['#shortcuts-btn', s.showShortcutsButton !== false],
-      ['#trash-btn', s.showTrashButton !== false]
     ].forEach(([selector, visible]) => {
       const elNode = $(selector);
       if (elNode) elNode.classList.toggle('hidden', !visible);
@@ -597,20 +749,15 @@
     $('#new-collection-btn').onclick = () => openCollectionModal();
     $('#add-widget-btn').onclick = (e) => openAddWidgetMenu(e.currentTarget);
     $('#board-switcher-btn').onclick = (e) => openBoardSwitcherMenu(e.currentTarget);
-    $('#search-trigger').onclick = openPalette;
+    /* Double-click an empty board cell to place a new collection there. */
+    $('#board').addEventListener('dblclick', (e) => {
+      if (e.target !== e.currentTarget) return;
+      const cell = cellFromPoint(e.clientX, e.clientY);
+      if (!cell || occupiedByOthers(null).has(cell.x + ',' + cell.y)) return;
+      openCollectionModal(null, { cells: [[cell.x, cell.y]] });
+    });
     $('#shortcuts-btn').onclick = openShortcuts;
     $('#shortcuts-close-x').onclick = closeShortcuts;
-
-    $('#trash-btn').onclick = openTrashPanel;
-    $('#trash-close-btn').onclick = () => hideOverlay('#trash-overlay');
-    $('#empty-trash-btn').onclick = async () => {
-      if (!DB.settingsOf(STATE).confirmDelete || await uiConfirm('Permanently delete all items in trash?', { title: 'Empty trash', okLabel: 'Empty trash', danger: true })) {
-        await DB.emptyTrash();
-        await reload();
-        hideOverlay('#trash-overlay');
-        toast('Trash emptied');
-      }
-    };
 
     $('#workspace-btn').onclick = (e) => { e.stopPropagation(); $('#workspace-menu').classList.toggle('hidden'); };
     document.addEventListener('click', (e) => {
@@ -625,14 +772,8 @@
       clearBmDropIndicator();
     });
 
-    $('#nav-collections-btn').onclick = () => switchNav('collections');
-    $('#nav-sessions-btn').onclick = () => switchNav('sessions');
-
-    $('#save-window-session-btn').onclick = saveWindowSession;
-    $('#save-all-session-btn').onclick = saveAllWindowsSession;
 
     $('#collection-filter-input').addEventListener('input', (e) => { filterQueryFor.collections = e.target.value; renderBoard(); });
-    $('#session-filter-input').addEventListener('input', (e) => { filterQueryFor.sessions = e.target.value; renderSessionsPage(); });
 
     $('#bulk-move-btn').onclick = async () => {
       const cols = collectionsForActiveWS();
@@ -641,18 +782,15 @@
       DB.moveBookmarks(Array.from(SELECTED), pickId).then(async () => { SELECTED.clear(); selectMode = false; await reload(); });
     };
     $('#bulk-open-btn').onclick = () => openSelectedBookmarks(false);
-    $('#bulk-delete-btn').onclick = () => { if (SELECTED.size) deleteBookmarksWithUndo(Array.from(SELECTED)); };
+    $('#bulk-delete-btn').onclick = () => { if (SELECTED.size) deleteBookmarksConfirmed(Array.from(SELECTED)); };
     $('#bulk-clear-btn').onclick = () => { SELECTED.clear(); selectMode = false; renderBoard(); };
 
     /* Clicking the blurred backdrop closes any open popup, routing each one
        through its own close function so state/theme previews clean up. */
     registerOverlayCloser('modal-overlay', closeModal);
-    registerOverlayCloser('palette-overlay', closePalette);
     registerOverlayCloser('settings-overlay', () => { endThemePreview(); closeSettings(); });
-    registerOverlayCloser('trash-overlay', () => hideOverlay('#trash-overlay'));
     registerOverlayCloser('shortcuts-overlay', closeShortcuts);
 
-    wirePalette(); // palette.js: input, keyboard, mouse and crumb handlers
 
     async function cycleBoards(dir) {
       const boards = boardsForActiveWS();
@@ -675,20 +813,17 @@
       const mod = e.metaKey || e.ctrlKey;
 
       // Modifiers — always active, even inside inputs
-      if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); togglePalette(); return; }
       if (mod && e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); quickAddCurrentTab(); return; }
       // While bookmarks are being selected: Ctrl/Cmd+A selects every visible one, Enter opens them.
-      if (selectMode && currentNav === 'collections' && !document.querySelector('#modal-overlay:not(.hidden), #palette-overlay:not(.hidden), #settings-overlay:not(.hidden)')) {
+      if (selectMode && !document.querySelector('#modal-overlay:not(.hidden), #settings-overlay:not(.hidden)')) {
         const t0 = (document.activeElement && document.activeElement.tagName) || '';
         const typing = t0 === 'INPUT' || t0 === 'TEXTAREA' || (document.activeElement && document.activeElement.isContentEditable);
         if (!typing && mod && !e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAllVisibleBookmarks(); return; }
         if (!typing && !mod && e.key === 'Enter' && SELECTED.size) { e.preventDefault(); openSelectedBookmarks(e.shiftKey); return; }
       }
       if (e.key === 'Escape') {
-        closePalette();
         hideOverlay('#modal-overlay');
         closeSettings();
-        hideOverlay('#trash-overlay');
         hideOverlay('#shortcuts-overlay');
         if (SELECTED.size) { SELECTED.clear(); selectMode = false; renderBoard(); }
         // Escape also leaves any text field that still has focus (filter boxes,
@@ -704,18 +839,11 @@
       const k = e.key.toLowerCase();
       const overlayOpen = $$('.overlay').some(o => !o.classList.contains('hidden'));
 
-      // G is the one shortcut that can act while its own panel is open (it closes the trash).
-      if (k === 'g' && !e.shiftKey) {
-        if (!$('#trash-overlay').classList.contains('hidden')) { hideOverlay('#trash-overlay'); closePalette(); return; }
-        if (!overlayOpen) openTrashPanel();
-        return;
-      }
       if (overlayOpen) return;
 
       if (!e.shiftKey && k === 'c') openCollectionModal();
       else if (!e.shiftKey && k === 'v') toggleViewMode();
       else if (!e.shiftKey && k === 's') openSettings();
-      else if (k === '/') openPalette();
       else if (k === '?') openShortcuts();
       else if (k === 'w' && !e.shiftKey) cycleWorkspaces(1);   // next workspace
       else if (k === 'w' && e.shiftKey) cycleWorkspaces(-1);  // prev workspace
@@ -724,9 +852,8 @@
     });
 
     // No polling intervals: the background pushes TABS_CHANGED on every
-    // tab/window/session event and DOWNLOADS_CHANGED when the browser's
-    // download list changes, so palette results and downloads stay live
-    // without timers.
+    // tab/window event and DOWNLOADS_CHANGED when the browser's
+    // download list changes, so downloads stay live without timers.
 
     wireSettingsPanel();
   }

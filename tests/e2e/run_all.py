@@ -1,7 +1,7 @@
 """Run every browser test in this folder, each in its own process, and summarise.
 
     python3 tests/e2e/run_all.py              # all
-    python3 tests/e2e/run_all.py palette      # only tests whose file name contains "palette"
+    python3 tests/e2e/run_all.py floating     # only tests whose file name contains "floating"
 
 Needs Playwright + Chromium:  pip install -r tests/e2e/requirements.txt && playwright install chromium
 """

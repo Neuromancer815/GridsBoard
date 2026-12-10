@@ -1,4 +1,4 @@
-  /* Bookmarks, selection/bulk actions, nav, sessions, trash and the
+  /* Bookmarks, selection/bulk actions, nav and the
    add-widget flow. Composes with the other newtab modules via the shared
    global scope (see index.html). */
   /* ============ BOOKMARKS ============ */
@@ -229,7 +229,7 @@
     menu.querySelector('[data-act=refetch]').onclick = () => { close(); refetchBookmarkMeta(SELECTED.size > 1 && SELECTED.has(bm.id) ? Array.from(SELECTED) : [bm.id]); };
     const openSel = menu.querySelector('[data-act=openselected]');
     if (openSel) openSel.onclick = () => { close(); openSelectedBookmarks(false); };
-    menu.querySelector('[data-act=delete]').onclick = () => { close(); deleteBookmarksWithUndo([bm.id]); };
+    menu.querySelector('[data-act=delete]').onclick = () => { close(); deleteBookmarksConfirmed([bm.id]); };
   }
 
   /* Turns a bookmark's title into an editable field in place — Enter or
@@ -387,8 +387,8 @@
     wireSortMenuItems(menu, col, close);
     menu.querySelector('[data-act=delete]').onclick = async () => {
       close();
-      await DB.softDeleteCollection(col.id);
-      toast(`Deleted "${col.name}"`, 'View trash', () => openTrashPanel());
+      await DB.deleteCollection(col.id);
+      toast(`Deleted "${col.name}"`);
       await reload();
       sendMsg('REBUILD_MENUS');
     };
@@ -463,7 +463,7 @@
         const targetCol = STATE.collections[targetId];
         const bms = bookmarksForCollection(sourceCol.id);
         if (bms.length) await DB.moveBookmarks(bms.map(b => b.id), targetId);
-        await DB.softDeleteCollection(sourceCol.id);
+        await DB.deleteCollection(sourceCol.id);
         closeModal();
         toast(`Merged into "${targetCol.name}"`);
         await reload();
@@ -472,7 +472,7 @@
     });
   }
 
-  function openCollectionModal(existing) {
+  function openCollectionModal(existing, opts) {
     const existingWidget = existing ? widgetForCollection(existing.id) : null;
     const body = `
       <h2>${existing ? 'Rename / recolor' : 'New collection'}</h2>
@@ -498,6 +498,11 @@
           if (existingWidget) await DB.updateWidget(existingWidget.id, { tintColor });
         } else {
           const col = await DB.createCollection(activeWorkspaceId(), name);
+          if (opts && opts.cells) {
+            const fresh0 = await DB.getState();
+            const w0 = Object.values(fresh0.widgets).find(x => x.type === 'collection' && x.collectionId === col.id);
+            if (w0) await DB.setWidgetCells(w0.id, opts.cells);
+          }
           if (tintColor) {
             const fresh = await DB.getState();
             const w = Object.values(fresh.widgets).find(x => x.type === 'collection' && x.collectionId === col.id);
@@ -723,202 +728,16 @@
     bar.classList.toggle('hidden', SELECTED.size === 0);
     $('#bulk-count').textContent = `${SELECTED.size} selected`;
   }
-  async function deleteBookmarksWithUndo(ids) {
-    if (DB.settingsOf(STATE).confirmDelete && !(await uiConfirm(`Delete ${ids.length} bookmark${ids.length === 1 ? '' : 's'}?`, { title: 'Delete bookmarks', danger: true }))) return;
-    await DB.softDeleteBookmarks(ids);
+  async function deleteBookmarksConfirmed(ids) {
+    if (DB.settingsOf(STATE).confirmDelete && !(await uiConfirm(`Delete ${ids.length} bookmark${ids.length === 1 ? '' : 's'}? This cannot be undone.`, { title: 'Delete bookmarks', danger: true }))) return;
+    await DB.deleteBookmarks(ids);
     SELECTED.clear(); selectMode = false;
-    toast(`Deleted ${ids.length} bookmark${ids.length === 1 ? '' : 's'}`, 'View trash', () => openTrashPanel());
+    toast(`Deleted ${ids.length} bookmark${ids.length === 1 ? '' : 's'}`);
     await reload();
   }
 
   /* ============ NAV ============ */
-  function switchNav(nav) {
-    currentNav = nav;
-    $('#nav-collections-btn').classList.toggle('active', nav === 'collections');
-    $('#nav-sessions-btn').classList.toggle('active', nav === 'sessions');
-    $('#view-collections').classList.toggle('hidden', nav !== 'collections');
-    $('#view-sessions').classList.toggle('hidden', nav !== 'sessions');
-    if (nav === 'collections') renderBoard(); else renderSessionsPage();
-  }
-
-  /* ============ SESSIONS ============ */
-  async function saveWindowSession() {
-    const res = await sendMsg('GET_OPEN_TABS');
-    const tabs = (res && res.tabs) || [];
-    if (!tabs.length) { toast('No tabs to save'); return; }
-    const name = await uiPrompt('Session name', `Session ${new Date().toLocaleString()}`, { okLabel: 'Save', label: 'Name', placeholder: 'Session name' });
-    if (name === null) return;
-    await DB.createSession(activeWorkspaceId(), name, tabs, false);
-    toast('Session saved');
-    await reload();
-  }
-  async function saveAllWindowsSession() {
-    const res = await sendMsg('GET_ALL_TABS');
-    const tabs = (res && res.tabs) || [];
-    if (!tabs.length) { toast('No tabs to save'); return; }
-    const winCount = new Set(tabs.map(t => t.windowId)).size;
-    const name = await uiPrompt('Session name', `All windows — ${new Date().toLocaleString()}`, { okLabel: 'Save', label: 'Name', placeholder: 'Session name' });
-    if (name === null) return;
-    await DB.createSession(activeWorkspaceId(), name, tabs, winCount > 1, winCount);
-    toast('Session saved');
-    await reload();
-  }
-
-  function renderSessionsPage() {
-    const grid = $('#sessions-grid');
-    grid.innerHTML = '';
-    const q = filterQueryFor.sessions.trim().toLowerCase();
-    const sessions = sessionsForActiveWS().filter(s => !q || s.name.toLowerCase().includes(q));
-    let totalTabs = 0;
-
-    sessions.forEach(s => {
-      totalTabs += s.tabs.length;
-      const card = el('div', 'session-card');
-      const favs = s.tabs.slice(0, 6).map(t => favImg(t.url, t.favicon, '')).join('');
-      const preview = s.tabs.slice(0, 4).map(t => escapeHtml(t.title || t.url)).join(' · ');
-      card.innerHTML = `
-        <div class="session-card-top">
-          <span class="session-card-title" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
-          <button class="widget-menu-btn" data-act="menu">${ICONS.dots}</button>
-        </div>
-        <div class="session-card-meta">${s.tabs.length} tab${s.tabs.length === 1 ? '' : 's'}${s.multiWindow ? ` · ${s.windowCount} windows` : ''} · ${new Date(s.createdAt).toLocaleDateString()}</div>
-        <div class="session-favicons">${favs}</div>
-        <div class="session-tab-preview">${preview}${s.tabs.length > 4 ? `<br>+${s.tabs.length - 4} more…` : ''}</div>
-        <div class="session-card-actions">
-          <button class="mini-btn" data-act="restore-here"><span class="btn-ic-sm">${ICONS.save}</span> This window</button>
-          <button class="mini-btn" data-act="restore-new"><span class="btn-ic-sm">${ICONS.externalWindow}</span> New window</button>
-        </div>`;
-      const restoreHereBtn = card.querySelector('[data-act=restore-here]');
-      const restoreNewBtn = card.querySelector('[data-act=restore-new]');
-      const runRestore = async (btn, newWindow) => {
-        if (btn.disabled) return;
-        if (DB.settingsOf(STATE).confirmRestoreSession && !(await uiConfirm(`Restore "${s.name}" (${s.tabs.length} tabs)${newWindow ? ' in a new window' : ''}?`, { title: 'Restore session', okLabel: 'Restore' }))) return;
-        btn.disabled = true;
-        const original = btn.innerHTML;
-        btn.innerHTML = `<span class="btn-ic-sm">${ICONS.refresh}</span> Restoring…`;
-        const res = await sendMsg('RESTORE_SESSION', { tabs: s.tabs, newWindow });
-        btn.disabled = false;
-        btn.innerHTML = original;
-        if (res && res.ok) toast(newWindow ? 'Session restored in new window' : 'Session restored');
-        else toast(`Couldn't restore session${res && res.error ? `: ${res.error}` : ''}`);
-      };
-      restoreHereBtn.onclick = () => runRestore(restoreHereBtn, false);
-      restoreNewBtn.onclick = () => runRestore(restoreNewBtn, true);
-      card.querySelector('[data-act=menu]').onclick = (e) => openSessionMenu(s, e.currentTarget);
-      grid.appendChild(card);
-    });
-
-    if (!sessions.length) grid.appendChild(el('div', 'empty-collection-hint', q ? 'No sessions match your filter.' : 'No saved sessions yet — save your open tabs above.'));
-    $('#sessions-summary').textContent = sessions.length ? `${sessions.length} session${sessions.length === 1 ? '' : 's'} · ${totalTabs} tabs total` : '';
-  }
-
-  function openSessionMenu(s, anchorBtn) {
-    const rect = anchorBtn.getBoundingClientRect();
-    const menu = el('div', 'dropdown-menu');
-    menu.innerHTML = `
-      <div class="ws-item" data-act="rename"><span class="mi-ic">${ICONS.edit}</span>Rename</div>
-      <div class="ws-item" data-act="dup"><span class="mi-ic">${ICONS.copyPlus}</span>Duplicate</div>
-      <div class="ws-item" data-act="tocol"><span class="mi-ic">${ICONS.layers}</span>Convert to collection</div>
-      <div class="ws-item" data-act="copylinks"><span class="mi-ic">${ICONS.copy}</span>Copy all links</div>
-      <hr>
-      <div class="ws-item" data-act="delete" data-danger><span class="mi-ic">${ICONS.trash}</span>Delete session</div>`;
-    const close = showDropdown(menu, rect, 220);
-    menu.querySelector('[data-act=rename]').onclick = async () => {
-      close();
-      const name = await uiPrompt('Rename session', s.name, { okLabel: 'Rename', label: 'Name', placeholder: 'Session name' });
-      if (name && name !== s.name) { await DB.renameSession(s.id, name); await reload(); }
-    };
-    menu.querySelector('[data-act=dup]').onclick = async () => { close(); await DB.duplicateSession(s.id); await reload(); };
-    menu.querySelector('[data-act=tocol]').onclick = async () => {
-      close();
-      const name = await uiPrompt('New collection name', s.name, { okLabel: 'Create', label: 'Name', placeholder: 'Collection name' });
-      if (name === null) return;
-      await DB.convertSessionToCollection(s.id, name);
-      toast(`Created collection "${name}"`);
-      await reload();
-      sendMsg('REBUILD_MENUS');
-    };
-    menu.querySelector('[data-act=copylinks]').onclick = () => {
-      close();
-      navigator.clipboard.writeText(s.tabs.map(t => t.url).join('\n')).then(() => toast(`Copied ${s.tabs.length} link${s.tabs.length === 1 ? '' : 's'}`));
-    };
-    menu.querySelector('[data-act=delete]').onclick = async () => {
-      close();
-      if (!(await uiConfirm(`Delete session "${s.name}"?`, { title: 'Delete session', danger: true }))) return;
-      await DB.deleteSession(s.id);
-      await reload();
-    };
-  }
-
-  /* ============ TRASH ============ */
-  function updateTrashBadge() {
-    const badge = $('#trash-badge');
-    if (!badge) return;
-    const count = Object.keys(STATE.trash || {}).length;
-    const seen = Number(DB.settingsOf(STATE).trashBadgeSeen || 0);
-    badge.textContent = String(Math.min(count, 99));
-    /* Mark-as-read: the badge hides once the trash panel has been opened for
-       the current count, and only reappears when new items are deleted. The
-       seen count is persisted so it stays dismissed across reloads. */
-    badge.classList.toggle('hidden', count === 0 || seen === count);
-  }
-
-  function openTrashPanel() {
-    const list = $('#trash-list');
-    const summary = $('#trash-summary');
-    const countPill = $('#trash-count-pill');
-    const emptyBtn = $('#empty-trash-btn');
-    const items = Object.values(STATE.trash).sort((a, b) => b.deletedAt - a.deletedAt);
-    const count = items.length;
-    DB.settingsOf(STATE).trashBadgeSeen = count;   // shared (not per workspace); the local view is updated so the badge clears now
-    DB.updateSettings({ trashBadgeSeen: count });
-    updateTrashBadge();
-    emptyBtn.disabled = !count;
-    countPill.textContent = String(count);
-    countPill.hidden = !count;
-    summary.textContent = count
-      ? `${count} item${count === 1 ? '' : 's'} — deleted collections and bookmarks live here until you purge them.`
-      : 'Nothing here — deleted collections and bookmarks land in the trash.';
-    list.innerHTML = '';
-    items.forEach(item => {
-      const isCol = item.type === 'collection';
-      const title = isCol ? item.data.collection.name : (item.data.title || item.data.url);
-      const color = isCol ? item.data.collection.color : null;
-      const iconHtml = isCol
-        ? `<span class="trash-item-icon" style="color:${color ? escapeHtml(color) : 'var(--main-color)'}">${ICONS.folder}</span>`
-        : `<span class="trash-item-icon">${item.data.url ? favImg(item.data.url, item.data.favicon, '') : ICONS.link}</span>`;
-      const row = el('div', 'trash-item');
-      row.dataset.type = item.type;
-      row.innerHTML = `${iconHtml}
-        <div class="trash-item-main">
-          <div class="trash-item-title">${escapeHtml(title)}</div>
-          <div class="trash-item-meta"><span class="ti-type">${isCol ? 'Collection' : 'Bookmark'}</span><span class="ti-time">${formatRelTime(item.deletedAt)}</span></div>
-        </div>
-        <div class="trash-actions">
-          <button data-act="restore" title="Restore" aria-label="Restore">${ICONS.refresh}</button>
-          <button data-act="purge" title="Delete forever" aria-label="Delete forever">${ICONS.trash}</button>
-        </div>`;
-      row.querySelector('[data-act=restore]').onclick = async () => {
-        await DB.restoreTrashItem(item.id);
-        await reload();
-        openTrashPanel();
-      };
-      row.querySelector('[data-act=purge]').onclick = async () => {
-        if (DB.settingsOf(STATE).confirmDelete && !(await uiConfirm('Permanently delete this item? This cannot be undone.', { title: 'Delete permanently', danger: true }))) return;
-        await DB.purgeTrashItem(item.id);
-        await reload();
-        openTrashPanel();
-      };
-      list.appendChild(row);
-    });
-    if (!items.length) {
-      const empty = el('div', 'trash-empty');
-      empty.innerHTML = `<span class="trash-empty-ic">${ICONS.archive}</span>
-        <span>Trash is empty — deleted collections and bookmarks<br>land here so nothing is lost until you purge it.</span>`;
-      list.appendChild(empty);
-    }
-    showOverlay('#trash-overlay');
-  }
+  function switchNav() { renderBoard(); }
 
   /* ============ WIDGETS: add ============ */
   const WIDGET_TYPE_LABELS = {
@@ -963,48 +782,13 @@
       <div class="ws-item" data-act="clock"><span class="mi-ic">${ICONS.clock}</span>Clock</div>
       <div class="ws-item" data-act="topSites"><span class="mi-ic">${ICONS.grid}</span>Most visited</div>
       <div class="ws-item" data-act="downloads"><span class="mi-ic">${ICONS.download}</span>Downloads</div>
-      <div class="ws-item" data-act="history"><span class="mi-ic">${ICONS.rotateCcwClock}</span>History</div>${pluginAddMenuHtml()}`;
+      <div class="ws-item" data-act="history"><span class="mi-ic">${ICONS.rotateCcwClock}</span>History</div>`;
     const close = showDropdown(menu, rect, 200);
     $$('.ws-item', menu).forEach(item => {
       item.onclick = () => {
         close();
-        if (item.dataset.plugin) addPluginWidget(item.dataset.plugin);
-        else if (item.dataset.act === 'plugin-install') openPluginInstallModal({ addAfter: true });
-        else addWidget(item.dataset.act);
+        addWidget(item.dataset.act);
       };
     });
   }
 
-  /* Uses the browser's own search engine via chrome.search (a new tab
-     keeps focus on the dashboard). Falls back to the saved web engine's
-     URL when the API isn't available. */
-  const SEARCH_URLS = {
-    google: 'https://www.google.com/search?q=',
-    duckduckgo: 'https://duckduckgo.com/?q=',
-    bing: 'https://www.bing.com/search?q='
-  };
-  const SEARCH_ENGINE_LABELS = { google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing' };
-  async function searchTheWeb() {
-    const engine = DB.settingsOf(STATE).searchEngine || 'google';
-    const q = await uiPrompt('Search the web', '', { okLabel: 'Search', placeholder: 'Search query…', message: `Engine: ${SEARCH_ENGINE_LABELS[engine] || 'Google'}` });
-    if (q === null || !q.trim()) return;
-    const res = await sendMsg('SEARCH_WEB', { text: q.trim() });
-    if (!res || !res.ok) {
-      sendMsg('OPEN_URL', { url: (SEARCH_URLS[engine] || SEARCH_URLS.google) + encodeURIComponent(q.trim()), forceNewTab: true });
-    }
-  }
-
-  /* Pulls the browser's own bookmarks (chrome.bookmarks) into the active
-     workspace as collections. Runs in the background so the tree walk and
-     the bulk write happen outside the dashboard, and the context menus
-     rebuild once instead of per bookmark. */
-  async function importBrowserBookmarksViaFilePicker() {
-    if (!(await uiConfirm('Import browser bookmarks into this workspace? New collections will be created for your bookmark folders.', { title: 'Import bookmarks', okLabel: 'Import' }))) return;
-    const res = await sendMsg('IMPORT_BOOKMARKS');
-    if (!res || !res.ok) {
-      toast((res && res.error) === 'not supported' ? 'Bookmarks API unavailable in this browser' : 'Bookmark import failed');
-      return;
-    }
-    await reload();
-    toast(`Imported ${res.bookmarks} bookmark${res.bookmarks === 1 ? '' : 's'} into ${res.collections} collection${res.collections === 1 ? '' : 's'}`);
-  }

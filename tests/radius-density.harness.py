@@ -9,7 +9,7 @@ HTML = """<!doctype html><html><head><link rel=stylesheet href="file://%s"></hea
   <div class="switch-row" id="sr2"><span>y</span></div>
 </div></div></div>
 <div class="toast" id="toast"><span class="toast-ic" id="tic"></span><div class="toast-msg">m</div><span class="toast-count" id="tcount">2</span><button class="toast-action" id="tact">Undo</button><button class="toast-close" id="tclose"></button></div>
-<span class="count-pill" id="pill">3</span><div class="plugin-row" id="prow"></div><span class="plugin-dev-badge" id="pbadge">dev</span>
+<span class="count-pill" id="pill">3</span><div class="bs-item" id="prow"></div><span class="badge" id="pbadge">dev</span>
 <label class="import-option" id="iopt"><input type=radio></label><div class="theme-swatch-card" id="tcard"></div><span class="color-swatch" id="sw"></span>
 </body></html>""" % css_path
 radii = {'default':None,'sharp':'radius-sharp','rounded':'radius-rounded','extra':'radius-extra','none':'radius-none'}

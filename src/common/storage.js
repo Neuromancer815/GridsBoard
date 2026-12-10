@@ -60,129 +60,184 @@ function activeBoardIdFor(d, workspaceId) {
   return fallback ? fallback.id : null;
 }
 
-/* ---------- Board grid layout ----------
+/* ---------- Board grid layout (8 columns x dynamic rows) ----------
 
-   Widgets live on a CSS grid in explicit cells so empty spaces can be left
-   open ("empty grid items"). Each widget carries its top-left cell as
-   `row`/`col` (1-based) plus `span` (column width) and `rowSpan` (height).
-   Rather than decode CSS layout, we keep placement logic in one place here.
+   The board is a grid of cells: 8 columns wide, rows created on demand
+   (the dashboard renders at least 4). Each widget carries `cells` — the
+   list of [x, y] cell coordinates (0-based) it occupies. Footprints
+   are always complete rectangles (custom shapes were removed).
+   Legacy span/row/col fields are kept in sync from the cells bounding
+   box for anything that still reads them, and widgets saved before
+   cells existed are normalised from their old rect on read. */
 
-   `occupiedCellsOfBoard` returns a Set of "r,c" strings for everything
-   currently placed on a board. `firstEmptyCell` finds the top-left-most
-   cell where a widget of the given size fits without overlapping. Box packing
-   fills toward the top-left, matching how a normal grid reads. */
-function occupiedCellsOfBoard(d, boardId) {
+const BOARD_COLS = 8;
+
+function normalizeCells(w) {
+  if (!w) return [];
+  if (Array.isArray(w.cells) && w.cells.length) {
+    const out = [];
+    for (const c of w.cells) {
+      const x = Array.isArray(c) ? c[0] : c && c.x;
+      const y = Array.isArray(c) ? c[1] : c && c.y;
+      if (Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < BOARD_COLS && y >= 0) out.push([x, y]);
+    }
+    if (out.length) {
+      // Custom shapes are retired: anything non-rectangular (legacy
+      // L/T/U footprints) is rectified to its bounding box. Overlaps
+      // this may create are resolved by repairBoardCells.
+      const bb = cellsBBox(out);
+      if (out.length !== bb.w * bb.h) {
+        const rect = [];
+        for (let y = bb.minY; y <= bb.maxY; y++) for (let x = bb.minX; x <= bb.maxX; x++) rect.push([x, y]);
+        return rect;
+      }
+      return out;
+    }
+  }
+  const col = Math.max(1, w.col || 1) - 1;
+  const row = Math.max(1, w.row || 1) - 1;
+  const span = Math.max(1, w.span || 1), rowSpan = Math.max(1, w.rowSpan || 1);
+  const out = [];
+  for (let y = row; y < row + rowSpan; y++) for (let x = col; x < col + span && x < BOARD_COLS; x++) out.push([x, y]);
+  return out.length ? out : [[0, 0]];
+}
+
+function cellsBBox(cells) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of cells) { if (x < minX) minX = x; if (y < minY) minY = y; if (x > maxX) maxX = x; if (y > maxY) maxY = y; }
+  return { minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+/* Keep the legacy rect fields in step with the cells. */
+function syncWidgetRect(w) {
+  const cells = normalizeCells(w);
+  const bb = cellsBBox(cells);
+  w.cells = cells;
+  w.col = bb.minX + 1; w.row = bb.minY + 1; w.span = bb.w; w.rowSpan = bb.h;
+}
+
+function occupiedCellsOfBoard(d, boardId, ignoreId) {
   const occ = new Set();
   for (const w of Object.values(d.widgets || {})) {
-    if (w.boardId !== boardId || !w.row || !w.col) continue;
-    const span = Math.max(1, w.span || 1);
-    const rowSpan = Math.max(1, w.rowSpan || 1);
-    for (let r = 0; r < rowSpan; r++) for (let c = 0; c < span; c++) occ.add((w.row + r) + ',' + (w.col + c));
+    if (w.boardId !== boardId || w.id === ignoreId) continue;
+    for (const [x, y] of normalizeCells(w)) occ.add(x + ',' + y);
   }
   return occ;
 }
 
-/* Board width is a per-workspace setting, so it is looked up through the board's
-   workspace (falling back to the active one when the board is unknown). */
-function boardColumnCount(d, boardId) {
-  const board = boardId && d.boards ? d.boards[boardId] : null;
-  const wsId = (board && board.workspaceId) || (d.meta && d.meta.activeWorkspaceId);
-  const ws = wsId && d.workspaces ? d.workspaces[wsId] : null;
-  const cols = ws && ws.settings && ws.settings.dashboard && ws.settings.dashboard.columns;
-  return (typeof cols === 'number' && cols >= 1) ? cols : 4;
+function cellsAreFree(occ, cells) {
+  return cells.every(([x, y]) => x >= 0 && x < BOARD_COLS && y >= 0 && !occ.has(x + ',' + y));
 }
 
-function firstEmptyCell(d, boardId, span, rowSpan) {
-  span = Math.max(1, span || 1);
-  rowSpan = Math.max(1, rowSpan || 1);
-  const cols = boardColumnCount(d, boardId);
-  const occ = occupiedCellsOfBoard(d, boardId);
-  for (let r = 1; ; r++) {
-    for (let c = 1; c <= cols; c++) {
-      let fits = true;
-      for (let dr = 0; dr < rowSpan && fits; dr++) for (let dc = 0; dc < span; dc++) {
-        if (c + dc > cols || occ.has((r + dr) + ',' + (c + dc))) { fits = false; break; }
-      }
-      if (fits) return { row: r, col: c };
+/* Validate a proposed footprint: in bounds, integer cells, no overlap
+   with other widgets on the board. Returns the (possibly trimmed to its
+   largest connected piece) cells, or null when unusable. */
+function validateCells(d, boardId, widgetId, cells) {
+  if (!Array.isArray(cells) || !cells.length) return null;
+  const clean = [];
+  const seen = new Set();
+  for (const c of cells) {
+    const x = Array.isArray(c) ? c[0] : c && c.x;
+    const y = Array.isArray(c) ? c[1] : c && c.y;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= BOARD_COLS || y < 0) return null;
+    const k = x + ',' + y;
+    if (!seen.has(k)) { seen.add(k); clean.push([x, y]); }
+  }
+  if (!cellsAreFree(occupiedCellsOfBoard(d, boardId, widgetId), clean)) return null;
+  const bb = cellsBBox(clean);
+  if (clean.length !== bb.w * bb.h) return null; // rectangles only
+  return clean;
+}
+
+/* First free single cell, scanning top-left to bottom-right. */
+function firstEmptyCell(d, boardId) {
+  const occ = occupiedCellsOfBoard(d, boardId, null);
+  for (let y = 0; ; y++) for (let x = 0; x < BOARD_COLS; x++) {
+    if (!occ.has(x + ',' + y)) return { x, y };
+  }
+}
+
+/* Translate a shape (list of [x,y]) to the first origin scanning
+   top-left to bottom-right where the whole shape fits on `boardId`. */
+function firstFitWithOcc(occ, relCells) {
+  const bb = cellsBBox(relCells);
+  const rel = relCells.map(([x, y]) => [x - bb.minX, y - bb.minY]);
+  for (let oy = 0; ; oy++) {
+    for (let ox = 0; ox + bb.w <= BOARD_COLS; ox++) {
+      const placed = rel.map(([x, y]) => [x + ox, y + oy]);
+      if (cellsAreFree(occ, placed)) return placed;
     }
   }
 }
 
-/* Assign a top-left cell to a widget that is already in `d.widgets[wid]`,
-   choosing the first empty cell on its board. Used by every creation path so
-   new widgets respect (and never clobber) gaps left open by the user. Only
-   touches the given widget — existing placements are preserved. */
+function placeShapeFirstFit(d, boardId, relCells, ignoreId) {
+  return firstFitWithOcc(occupiedCellsOfBoard(d, boardId, ignoreId), relCells);
+}
+
+/* One-time repair for boards saved under the old auto-flow layout, whose
+   stored row/col can overlap (drag-swap only changed order). Walks each
+   board in widget order, keeping shapes that are free and re-seating
+   overlaps at the first fitting spot. Shapes are preserved. */
+async function repairBoardCells() {
+  return setState((d) => {
+    let changed = false;
+    for (const board of Object.values(d.boards || {})) {
+      const occ = new Set();
+      const ws = Object.values(d.widgets || {}).filter(w => w.boardId === board.id).sort((a, b) => (a.order || 0) - (b.order || 0));
+      for (const w of ws) {
+        let cells = normalizeCells(w);
+        if (!cellsAreFree(occ, cells)) {
+          cells = firstFitWithOcc(occ, cells);
+          changed = true;
+        }
+        for (const [x, y] of cells) occ.add(x + ',' + y);
+        const before = JSON.stringify(w.cells || null);
+        w.cells = cells;
+        syncWidgetRect(w);
+        if (JSON.stringify(w.cells) !== before) changed = true;
+      }
+    }
+    return changed;
+  });
+}
+
+/* Assign cells to a widget already in `d.widgets[wid]`: keep its current
+   footprint when it is valid (e.g. a preset cell from a dblclick), else
+   move the same shape to the first fitting spot; widgets with no shape
+   yet get the first free single cell. */
 function assignWidgetPosition(d, wid) {
   const w = d.widgets[wid];
   if (!w) return;
-  const spot = firstEmptyCell(d, w.boardId, w.span, w.rowSpan);
-  w.row = spot.row;
-  w.col = spot.col;
+  const valid = validateCells(d, w.boardId, wid, normalizeCells(w));
+  if (valid && Array.isArray(w.cells) && w.cells.length) { w.cells = valid; syncWidgetRect(w); return; }
+  const rel = normalizeCells(w);
+  const placed = placeShapeFirstFit(d, w.boardId, rel, wid);
+  if (placed) { w.cells = placed; syncWidgetRect(w); return; }
+  const spot = firstEmptyCell(d, w.boardId);
+  w.cells = [[spot.x, spot.y]];
+  syncWidgetRect(w);
 }
 
-/* Does the rectangle (row,col,span,rowSpan) overlap any widget on `boardId`
-   besides the one with id `ignoreId`? Used to keep swaps and placements from
-   ever stacking widgets, even when the widgets involved have different
-   sizes. */
-function rectOverlapsWidget(d, boardId, row, col, span, rowSpan, ignoreIds) {
-  span = Math.max(1, span || 1);
-  rowSpan = Math.max(1, rowSpan || 1);
-  for (const o of Object.values(d.widgets || {})) {
-    if (o.boardId !== boardId || !o.row || !o.col) continue;
-    if (ignoreIds && ignoreIds.has(o.id)) continue;
-    const oc = o.col, or = o.row, oSpan = o.span || 1, oRow = o.rowSpan || 1;
-    if (row < or + oRow && row + rowSpan > or && col < oc + oSpan && col + span > oc) return true;
-  }
-  return false;
-}
-
-/* Swap two widgets on the board by exchanging their top-left cells. Used for
-   drag-to-reorder so arrangement (including open gaps) stays in the user's
-   control. If the two widgets have different sizes, a plain cell swap could
-   make one overlap a *third* widget — in that case the swap is refused so the
-   board never stacks things. */
-async function swapWidgetPositions(idA, idB) {
-  return setState((d) => {
-    const a = d.widgets[idA], b = d.widgets[idB];
-    if (!a || !b) return;
-    if (a.boardId !== b.boardId) return;
-    const aSpan = Math.max(1, a.span || 1), aRow = Math.max(1, a.rowSpan || 1);
-    const bSpan = Math.max(1, b.span || 1), bRow = Math.max(1, b.rowSpan || 1);
-    const self = new Set([idA, idB]);
-    // A lands where B was, B lands where A was. Both must fit without running
-    // into a third widget, otherwise the swap is unsafe and we bail.
-    const aFits = !rectOverlapsWidget(d, a.boardId, b.row, b.col, aSpan, aRow, self);
-    const bFits = !rectOverlapsWidget(d, a.boardId, a.row, a.col, bSpan, bRow, self);
-    if (!aFits || !bFits) return;
-    const r = a.row, c = a.col;
-    a.row = b.row; a.col = b.col;
-    b.row = r; b.col = c;
-  });
-}
-
-/* Directly move a widget to a specific top-left cell, used by drag-into-empty
-   space and "place here" affordances. Clamps to the column count so a widget
-   never hangs off the right edge. */
-async function moveWidgetTo(id, row, col) {
-  return setState((d) => {
+/* Set a widget's footprint (move/resize/shape). Refuses footprints that
+   leave the board or overlap another widget. Returns true on success. */
+async function setWidgetCells(id, cells) {
+  let ok = false;
+  await setState((d) => {
     const w = d.widgets[id];
     if (!w) return;
-    const cols = boardColumnCount(d, w.boardId);
-    const span = Math.max(1, w.span || 1);
-    const rowSpan = Math.max(1, w.rowSpan || 1);
-    const maxCol = Math.max(1, cols - span + 1);
-    const r = Math.max(1, Math.round(row || 1));
-    const c = Math.max(1, Math.min(maxCol, Math.round(col || 1)));
-    // Refuse if the destination would overlap another widget — the board
-    // never stacks things.
-    for (const o of Object.values(d.widgets || {})) {
-      if (o.id === id || o.boardId !== w.boardId || !o.row || !o.col) continue;
-      const oc = o.col, or = o.row, oSpan = o.span || 1, oRow = o.rowSpan || 1;
-      if (r < or + oRow && r + rowSpan > or && c < oc + oSpan && c + span > oc) return;
-    }
-    w.row = r;
-    w.col = c;
+    const valid = validateCells(d, w.boardId, id, cells);
+    if (!valid) return;
+    w.cells = valid;
+    syncWidgetRect(w);
+    ok = true;
   });
+  return ok;
+}
+
+/* Move a widget to a specific footprint (cells array). Kept name for
+   existing callers/tests; validation is the same as setWidgetCells. */
+async function moveWidgetTo(id, cells) {
+  return setWidgetCells(id, cells);
 }
 
 
@@ -197,8 +252,6 @@ async function moveWidgetTo(id, row, col) {
    govern is shared by all workspaces (kept in `meta.globalSettings`):
      - customThemes        the library of themes you built; which one a workspace
                            *uses* (themeId / lightThemeId / darkThemeId) is per workspace
-     - trashRetentionDays  the trash is one bin for every workspace
-     - trashBadgeSeen      ...and so is its "already looked at" counter
 
    Code never reads these raw rows. settingsOf(state[, workspaceId]) returns the
    resolved view — defaults, then the workspace's own values, then the shared
@@ -206,7 +259,7 @@ async function moveWidgetTo(id, row, col) {
    through updateSettings(patch[, workspaceId]), which routes each key to the
    right place. */
 
-const GLOBAL_SETTING_KEYS = ['customThemes', 'trashRetentionDays', 'trashBadgeSeen'];
+const GLOBAL_SETTING_KEYS = ['customThemes'];
 
 /* The themes a fresh workspace uses (themeId 'auto' = follow the OS between these two).
    Keep in step with Themes.DEFAULT_LIGHT_ID / DEFAULT_DARK_ID in themes.js. */
@@ -216,8 +269,6 @@ const DEFAULT_DARK_THEME_ID = 'iceberg_dark';
 function defaultGlobalSettings() {
   return {
     customThemes: [],          // user-built themes (Themes builder); any workspace can pick any of them
-    trashRetentionDays: 0,     // days to keep trash items before auto-purge; 0 = keep forever
-    trashBadgeSeen: 0          // trash badge mark-as-read count; persisted so it stays dismissed
   };
 }
 
@@ -242,12 +293,9 @@ function defaultWorkspaceSettings() {
     historyShowTimes: true,    // show a relative visit time on History widget entries
     historyCount: 10,          // how many entries each History widget lists
     topSitesCount: 12,         // how many top sites each Most visited collection syncs
-    confirmRestoreSession: false, // ask before restoring a saved session
     showPreviews: true,        // global switch for page-preview thumbnails on grid tiles (each bookmark can override it in Edit details)
     notifications: Object.assign({}, NOTIFICATION_DEFAULTS), // see NOTIFICATION_DEFAULTS
-    showTopbarSearch: true,    // show the "Jump to…" search bar in the header
     showShortcutsButton: true, // show the keyboard-shortcuts button in the header
-    showTrashButton: true,     // show the trash button in the header
     interfaceFontSize: 100,       // interface font size as a % (80–150)
     interfaceFont: '',         // custom interface font family; '' = system default
     dashboard: {
@@ -405,8 +453,6 @@ function sanitizeGlobalSettings(raw) {
   const out = {};
   if (!isPlainObject(raw)) return out;
   if ('customThemes' in raw) out.customThemes = sanitizeCustomThemes(raw.customThemes);
-  if (typeof raw.trashRetentionDays === 'number' && isFinite(raw.trashRetentionDays) && raw.trashRetentionDays >= 0 && raw.trashRetentionDays <= 3650) out.trashRetentionDays = Math.round(raw.trashRetentionDays);
-  if (typeof raw.trashBadgeSeen === 'number' && isFinite(raw.trashBadgeSeen) && raw.trashBadgeSeen >= 0) out.trashBadgeSeen = Math.round(raw.trashBadgeSeen);
   return out;
 }
 
@@ -460,9 +506,7 @@ function defaultState() {
     widgets: {
       [widgetId]: { id: widgetId, workspaceId: wsId, boardId, type: 'collection', collectionId: colId, span: 1, rowSpan: 1, col: 1, row: 1, tintColor: null, order: 0, createdAt: now() }
     },
-    bookmarks: {},
-    sessions: {},
-    trash: {}
+    bookmarks: {}
   };
 }
 
@@ -470,7 +514,7 @@ function defaultState() {
 
    The app state keeps the exact same in-memory shape as before — one object
    with `meta`, `workspaces`, `boards`, `collections`, `widgets`, `bookmarks`,
-   `sessions`, `trash` — so every function in this file (and every caller in
+   every function in this file (and every caller in
    the dashboard / background / popup) keeps using getState() and
    setState(mutator) unchanged.
 
@@ -488,7 +532,7 @@ function defaultState() {
    model has to be rewritten. */
 
 const DB_NAME = 'tdb_store';
-const RECORD_TABLES = ['workspaces', 'boards', 'collections', 'widgets', 'bookmarks', 'sessions', 'trash'];
+const RECORD_TABLES = ['workspaces', 'boards', 'collections', 'widgets', 'bookmarks'];
 const META_TABLE = 'meta';          // rows: '__version', '__rev', plus one row per key of state.meta
 const REV_STORAGE_KEY = 'tdb_rev';  // tiny chrome.storage.local value used purely as a cross-context "something changed" signal
 const VERSION_ROW = '__version';
@@ -505,6 +549,7 @@ function tdbDexie() {
   RECORD_TABLES.forEach(t => { store[t] = ''; });   // '' = out-of-line primary key (we supply the id)
   _tdbDb = new Ctor(DB_NAME);
   _tdbDb.version(1).stores(store);
+  _tdbDb.version(2).stores(store); // v2: sessions/trash/plugin tables dropped
   return _tdbDb;
 }
 
@@ -695,8 +740,8 @@ async function getState() {
   return state;
 }
 
-/* Factory reset: wipes every workspace, board, collection, bookmark, widget,
-   session, and setting back to a pristine install. Returns the fresh state. */
+/* Factory reset: wipes every workspace, board, collection, bookmark, and
+   widget back to a pristine install. Returns the fresh state. */
 async function clearAll() {
   await ensureReady();
   const d = tdbDexie();
@@ -826,9 +871,6 @@ async function deleteWorkspace(id) {
     for (const bid of Object.keys(d.bookmarks)) {
       if (d.bookmarks[bid].workspaceId === id) delete d.bookmarks[bid];
     }
-    for (const sid of Object.keys(d.sessions)) {
-      if (d.sessions[sid].workspaceId === id) delete d.sessions[sid];
-    }
     for (const wid of Object.keys(d.widgets)) {
       if (d.widgets[wid].workspaceId === id) delete d.widgets[wid];
     }
@@ -928,19 +970,11 @@ async function setCollectionViewMode(id, mode) {
   });
 }
 
-async function softDeleteCollection(id) {
+async function deleteCollection(id) {
   return setState((d) => {
-    const col = d.collections[id];
-    if (!col) return;
-    const bookmarksInCol = Object.values(d.bookmarks).filter(b => b.collectionId === id);
-    const tid = uid();
-    d.trash[tid] = {
-      id: tid, type: 'collection',
-      data: { collection: col, bookmarks: bookmarksInCol },
-      deletedAt: now()
-    };
+    if (!d.collections[id]) return;
+    for (const b of Object.values(d.bookmarks).filter(b => b.collectionId === id)) delete d.bookmarks[b.id];
     delete d.collections[id];
-    for (const b of bookmarksInCol) delete d.bookmarks[b.id];
     const widget = Object.values(d.widgets).find(w => w.type === 'collection' && w.collectionId === id);
     if (widget) delete d.widgets[widget.id];
   });
@@ -983,17 +1017,6 @@ async function updateBookmark(id, patch) {
 }
 
 /* Free-form canvas: store {id: {cx, cy, cw, ch, cz}} rectangles for many widgets in ONE write. */
-async function setWidgetRects(rects) {
-  return setState((d) => {
-    for (const [id, r] of Object.entries(rects || {})) {
-      const w = d.widgets[id];
-      if (!w || !r) continue;
-      for (const k of ['cx', 'cy', 'cw', 'ch', 'cz']) {
-        if (typeof r[k] === 'number' && isFinite(r[k])) w[k] = Math.round(r[k]);
-      }
-    }
-  });
-}
 
 /* Apply many bookmark patches ({id: patch}) in ONE write, so refetching 40
    bookmarks triggers a single re-render instead of 40. */
@@ -1051,20 +1074,14 @@ async function reorderBookmarks(collectionId, orderedIds) {
   });
 }
 
-async function softDeleteBookmarks(ids) {
+async function deleteBookmarks(ids) {
   return setState((d) => {
-    for (const id of ids) {
-      const bm = d.bookmarks[id];
-      if (!bm) continue;
-      const tid = uid();
-      d.trash[tid] = { id: tid, type: 'bookmark', data: bm, deletedAt: now() };
-      delete d.bookmarks[id];
-    }
+    for (const id of ids) delete d.bookmarks[id];
   });
 }
 
 /* ---------- Widgets (dashboard board) ---------- */
-const WIDGET_TYPES = ['collection', 'notes', 'todo', 'clock', 'topSites', 'downloads', 'history', 'plugin'];
+const WIDGET_TYPES = ['collection', 'notes', 'todo', 'clock', 'topSites', 'downloads', 'history'];
 
 function widgetDefaults(type, settings) {
   const s = settings || {};
@@ -1075,9 +1092,6 @@ function widgetDefaults(type, settings) {
   if (type === 'topSites') return { ...base, count: 8 };
   if (type === 'downloads') return { ...base, count: 8 };
   if (type === 'history') return { ...base, count: 10, days: 1 };
-  // Third-party plugin widget (sandboxed iframe). `data` is the widget's own
-  // private key/value storage (see PluginProtocol); it's capped at runtime.
-  if (type === 'plugin') return { ...base, pluginId: '', data: {} };
   return base;
 }
 
@@ -1137,9 +1151,13 @@ async function deleteBoard(id) {
     const target = siblings.sort((a, b) => a.order - b.order)[0];
     const widgetsHere = Object.values(d.widgets).filter(w => w.boardId === id);
     let targetOrder = Object.values(d.widgets).filter(w => w.boardId === target.id).length;
-    // Canvas positions belong to the board they were laid out on; dropping them lets the
-    // new board pack these widgets into free space instead of stacking them on top of its own.
-    widgetsHere.forEach(w => { w.boardId = target.id; w.order = targetOrder++; delete w.cx; delete w.cy; delete w.cw; delete w.ch; delete w.cz; });
+    // Fold each widget's shape into the first fitting spot on the target board.
+    widgetsHere.forEach(w => {
+      const shape = normalizeCells(w);
+      w.boardId = target.id; w.order = targetOrder++;
+      const placed = placeShapeFirstFit(d, target.id, shape, w.id);
+      if (placed) { w.cells = placed; syncWidgetRect(w); }
+    });
     delete d.boards[id];
     if (d.workspaces[board.workspaceId] && d.workspaces[board.workspaceId].activeBoardId === id) {
       d.workspaces[board.workspaceId].activeBoardId = target.id;
@@ -1157,169 +1175,16 @@ async function moveWidgetToBoard(widgetId, boardId) {
     if (w.boardId === boardId) return { ok: false, reason: 'same-board' };
     if (from && from.workspaceId !== target.workspaceId) return { ok: false, reason: 'other-workspace' };
     w.order = Object.values(d.widgets).filter(x => x.boardId === boardId).length;
+    const shape = normalizeCells(w);
     w.boardId = boardId;
-    delete w.cx; delete w.cy; delete w.cw; delete w.ch; delete w.cz;
+    const placed = placeShapeFirstFit(d, boardId, shape, w.id);
+    if (placed) { w.cells = placed; syncWidgetRect(w); }
     return { ok: true, boardName: target.name };
   });
 }
 
 async function setActiveBoard(workspaceId, boardId) {
   return setState((d) => { if (d.workspaces[workspaceId]) d.workspaces[workspaceId].activeBoardId = boardId; });
-}
-
-
-async function restoreTrashItem(trashId) {
-  return setState((d) => {
-    const item = d.trash[trashId];
-    if (!item) return;
-    if (item.type === 'bookmark') {
-      d.bookmarks[item.data.id] = item.data;
-    } else if (item.type === 'collection') {
-      d.collections[item.data.collection.id] = item.data.collection;
-      for (const b of item.data.bookmarks) d.bookmarks[b.id] = b;
-      const wid = uid();
-      const boardId = activeBoardIdFor(d, item.data.collection.workspaceId);
-      const widgetOrder = Object.values(d.widgets).filter(w => w.boardId === boardId).length;
-      d.widgets[wid] = { id: wid, workspaceId: item.data.collection.workspaceId, boardId, type: 'collection', collectionId: item.data.collection.id, span: 1, rowSpan: 1, tintColor: null, order: widgetOrder, createdAt: now() };
-      assignWidgetPosition(d, wid);
-    }
-    delete d.trash[trashId];
-  });
-}
-
-async function purgeTrashItem(trashId) {
-  return setState((d) => { delete d.trash[trashId]; });
-}
-
-async function emptyTrash() {
-  return setState((d) => { d.trash = {}; });
-}
-
-// Delete trash items older than retentionDays (0 = never). Returns how many
-// were purged. Called by the background so it runs even when the dashboard
-// isn't open.
-async function purgeExpiredTrash(retentionDays) {
-  if (!retentionDays || retentionDays < 1) return 0;
-  const cutoff = now() - retentionDays * 86400000;
-  return setState((d) => {
-    let purged = 0;
-    for (const [tid, item] of Object.entries(d.trash)) {
-      if (item.deletedAt && item.deletedAt < cutoff) { delete d.trash[tid]; purged++; }
-    }
-    return purged;
-  });
-}
-
-/* ---------- Sessions ---------- */
-
-async function createSession(workspaceId, name, tabs, multiWindow, windowCount) {
-  return setState((d) => {
-    const id = uid();
-    d.sessions[id] = {
-      id, workspaceId,
-      name: name || `Session ${new Date().toLocaleString()}`,
-      tabs: tabs.map(t => ({ title: t.title, url: t.url, favicon: t.favIconUrl || t.favicon || '' })),
-      multiWindow: !!multiWindow,
-      windowCount: windowCount || 1,
-      createdAt: now()
-    };
-    return d.sessions[id];
-  });
-}
-
-async function deleteSession(id) {
-  return setState((d) => { delete d.sessions[id]; });
-}
-
-async function renameSession(id, name) {
-  return setState((d) => { if (d.sessions[id]) d.sessions[id].name = name; });
-}
-
-async function updateSessionTabs(id, tabs) {
-  return setState((d) => {
-    if (d.sessions[id]) d.sessions[id].tabs = tabs.map(t => ({ title: t.title, url: t.url, favicon: t.favIconUrl || '' }));
-  });
-}
-
-async function duplicateSession(id) {
-  return setState((d) => {
-    const src = d.sessions[id];
-    if (!src) return;
-    const nid = uid();
-    d.sessions[nid] = { ...src, id: nid, name: src.name + ' (copy)', createdAt: now() };
-    return d.sessions[nid];
-  });
-}
-
-async function convertSessionToCollection(id, name) {
-  return setState((d) => {
-    const src = d.sessions[id];
-    if (!src) return;
-    const colId = uid();
-    const siblings = Object.values(d.collections).filter(c => c.workspaceId === src.workspaceId);
-    d.collections[colId] = {
-      id: colId, workspaceId: src.workspaceId, name: name || src.name,
-      color: DEFAULT_COLLECTION_COLORS[siblings.length % DEFAULT_COLLECTION_COLORS.length],
-      order: siblings.length, pinned: false, description: 'Converted from session', sortMode: 'manual', createdAt: now()
-    };
-    src.tabs.forEach((t, i) => {
-      const bid = uid();
-      d.bookmarks[bid] = { id: bid, collectionId: colId, workspaceId: src.workspaceId, title: t.title || t.url, url: t.url, favicon: t.favicon || '', tags: [], notes: '', pinned: false, order: i, createdAt: now() };
-    });
-    const wid = uid();
-    const boardId = activeBoardIdFor(d, src.workspaceId);
-    const widgetOrder = Object.values(d.widgets).filter(w => w.boardId === boardId).length;
-    d.widgets[wid] = { id: wid, workspaceId: src.workspaceId, boardId, type: 'collection', collectionId: colId, span: 1, rowSpan: 1, tintColor: null, order: widgetOrder, createdAt: now() };
-    assignWidgetPosition(d, wid);
-    return d.collections[colId];
-  });
-}
-
-/* ---------- Widget plugins ----------
-   The registry lives in meta.plugins: { [pluginId]: record } where a record is
-   the validated manifest plus consent state (`granted`, `approved`). The UI
-   always reads it back through PluginProtocol.effectivePlugin, which
-   re-validates it, so nothing here is trusted on the way out. */
-
-async function installPlugin(manifest, granted) {
-  return setState((d) => {
-    if (!d.meta.plugins) d.meta.plugins = {};
-    const prev = d.meta.plugins[manifest.id];
-    const perms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
-    d.meta.plugins[manifest.id] = {
-      id: manifest.id, name: manifest.name, version: manifest.version,
-      description: manifest.description || '', author: manifest.author || '',
-      entry: manifest.entry, permissions: perms.slice(),
-      defaultSpan: manifest.defaultSpan || 1, defaultRowSpan: manifest.defaultRowSpan || 1,
-      granted: (granted || []).filter((p, i, a) => perms.includes(p) && a.indexOf(p) === i),
-      approved: true,
-      installedAt: prev && prev.installedAt ? prev.installedAt : now(),
-      updatedAt: now()
-    };
-    return d.meta.plugins[manifest.id];
-  });
-}
-
-async function setPluginGrants(id, granted) {
-  return setState((d) => {
-    const rec = d.meta.plugins && d.meta.plugins[id];
-    if (!rec) return;
-    const perms = Array.isArray(rec.permissions) ? rec.permissions : [];
-    rec.granted = (granted || []).filter((p, i, a) => perms.includes(p) && a.indexOf(p) === i);
-    rec.approved = true;
-    rec.updatedAt = now();
-    return rec;
-  });
-}
-
-/* Removing a plugin also removes the widgets (and their saved data) it powered. */
-async function removePlugin(id) {
-  return setState((d) => {
-    if (d.meta.plugins) delete d.meta.plugins[id];
-    for (const w of Object.values(d.widgets)) {
-      if (w.type === 'plugin' && w.pluginId === id) delete d.widgets[w.id];
-    }
-  });
 }
 
 /* ---------- Settings ---------- */
@@ -1404,7 +1269,7 @@ async function deleteCustomTheme(themeId) {
 /* ---------- Import / Export ----------
 
    A backup is the stored state itself: every table, `meta` (active workspace,
-   plugin registry, shared settings) and — because they live on the workspace
+   shared settings) and — because they live on the workspace
    records — each workspace's own settings, all in the one file. Files from
    before per-workspace settings (one flat `meta.settings`) still import: those
    settings are applied to each workspace in the file. */
@@ -1470,7 +1335,6 @@ function inspectBackup(jsonString) {
     collections: count('collections'),
     bookmarks: count('bookmarks'),
     widgets: count('widgets'),
-    sessions: count('sessions'),
     hasSettings: wsList.some(w => w.settings),
     settingsWorkspaces: wsList.filter(w => w.settings).length,
     customThemes: (b.meta.globalSettings.customThemes || []).length,
@@ -1504,18 +1368,10 @@ async function importJSON(jsonString, mode = 'merge', opts) {
         activeWorkspaceId: d.workspaces[inMeta.activeWorkspaceId] ? inMeta.activeWorkspaceId : ((Object.values(d.workspaces).sort((a, b) => (a.order || 0) - (b.order || 0))[0] || {}).id || null),
         globalSettings: Object.assign(defaultGlobalSettings(), useFileSettings ? inMeta.globalSettings : keptShared)
       };
-      if (isPlainObject(inMeta.plugins)) d.meta.plugins = inMeta.plugins;
-      // A backup file is untrusted input: it must not be able to hand a plugin
-      // permissions the user never approved on this install. Imported plugin
-      // records stay installed but are marked for review and won't run until
-      // the user re-approves them (Settings → Widgets, or the widget's card).
-      if (isPlainObject(d.meta.plugins)) {
-        for (const rec of Object.values(d.meta.plugins)) { if (rec && typeof rec === 'object') rec.approved = false; }
-      }
       return { mode: 'replace', workspaces: Object.keys(d.workspaces).length, settingsImported: useFileSettings && Object.values(incoming.workspaces).some(w => w.settings) };
     }
 
-    // merge mode: add incoming workspaces/boards/collections/bookmarks/sessions
+    // merge mode: add incoming workspaces/boards/collections/bookmarks
     // with fresh ids to avoid collisions, but keep structure intact.
     const idMap = {};
     const summary = { mode: 'merge', workspaces: 0, settingsImported: false, themesAdded: 0, themesSkipped: 0 };
@@ -1581,10 +1437,6 @@ async function importJSON(jsonString, mode = 'merge', opts) {
         workspaceId: idMap[bm.workspaceId] || bm.workspaceId
       };
     }
-    for (const s of Object.values(incoming.sessions || {})) {
-      const nid = uid();
-      d.sessions[nid] = { ...s, id: nid, workspaceId: idMap[s.workspaceId] || s.workspaceId };
-    }
     // Widgets — remap, and keep each widget on the cell it had when it fits (the
     // imported workspace brings its own board width, so layouts and gaps come
     // back as saved); anything that doesn't fit is packed into the first free cell.
@@ -1597,13 +1449,10 @@ async function importJSON(jsonString, mode = 'merge', opts) {
         boardId: idMap[w.boardId] || w.boardId,
         collectionId: w.collectionId != null ? (idMap[w.collectionId] || w.collectionId) : w.collectionId
       });
-      const span = Math.max(1, place.span || 1), rowSpan = Math.max(1, place.rowSpan || 1);
-      const fits = Number.isInteger(w.row) && Number.isInteger(w.col) && w.row >= 1 && w.col >= 1 &&
-        w.col + span - 1 <= boardColumnCount(d, place.boardId) &&
-        !rectOverlapsWidget(d, place.boardId, w.row, w.col, span, rowSpan, null);
-      if (!fits) { delete place.row; delete place.col; }
+      const importedCells = validateCells(d, place.boardId, null, normalizeCells(place));
       d.widgets[nid] = place;
-      if (!fits) assignWidgetPosition(d, nid);
+      if (importedCells) { place.cells = importedCells; syncWidgetRect(place); }
+      else assignWidgetPosition(d, nid);
     }
     // Any collection that has no widget (e.g. older imports without widgets)
     // gets a brand-new collection widget so it shows up on its workspace's
@@ -1803,17 +1652,14 @@ const TabsDB = {
   uid, DEFAULT_COLLECTION_COLORS, NOTIFICATION_DEFAULTS, notificationSettings,
   init, getState, setState, clearAll, onChange, storageStats,
   createWorkspace, updateWorkspace, deleteWorkspace, setActiveWorkspace, moveCollectionToNewWorkspace, moveCollectionToWorkspace,
-  createCollection, updateCollection, reorderCollections, softDeleteCollection,
+  createCollection, updateCollection, reorderCollections, deleteCollection,
   toggleCollectionPin, duplicateCollection, setCollectionSortMode, setCollectionViewMode,
-  createBookmark, updateBookmark, updateBookmarks, moveBookmarks, reorderBookmarks, softDeleteBookmarks, toggleBookmarkPin, duplicateBookmark,
-  restoreTrashItem, purgeTrashItem, emptyTrash, purgeExpiredTrash,
-  createSession, deleteSession, renameSession, updateSessionTabs, duplicateSession, convertSessionToCollection,
+  createBookmark, updateBookmark, updateBookmarks, moveBookmarks, reorderBookmarks, deleteBookmarks, toggleBookmarkPin, duplicateBookmark,
   updateSettings, settingsOf, globalSettingsOf, copyWorkspaceSettings, resetWorkspaceSettings, replaceWorkspaceSettings, deleteCustomTheme,
   defaultWorkspaceSettings, GLOBAL_SETTING_KEYS, DEFAULT_LIGHT_THEME_ID, DEFAULT_DARK_THEME_ID,
-  WIDGET_TYPES, createWidget, updateWidget, deleteWidget, reorderWidgets, setWidgetRects,
-  installPlugin, setPluginGrants, removePlugin,
+  WIDGET_TYPES, createWidget, updateWidget, deleteWidget, reorderWidgets, setWidgetCells, normalizeCells, validateCells, repairBoardCells, BOARD_COLS,
   createBoard, renameBoard, moveWidgetToBoard, deleteBoard, setActiveBoard,
-  swapWidgetPositions, moveWidgetTo,
+  moveWidgetTo,
   occupiedCellsOfBoard, firstEmptyCell, assignWidgetPosition,
   exportJSON, importJSON, inspectBackup, bookmarksHTMLExport,
   importBrowserBookmarks,

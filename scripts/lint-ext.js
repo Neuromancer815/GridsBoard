@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-/* Run Mozilla's `web-ext lint` over both builds.
+/* Run Mozilla's `web-ext lint` over the Firefox build.
  *
  *   node scripts/lint-ext.js                    # build, lint, fail on unexpected errors
  *   node scripts/lint-ext.js --update-baseline  # accept the current innerHTML warning counts
  *
- * web-ext is a Firefox linter, so some of what it says about the Chrome build is simply not
- * relevant (no MV3 service workers or extension IDs in Chrome, Chrome-only permissions). Those
- * are listed in EXPECTED_CHROME_ERRORS. Everything else that is an error fails the run.
+ * Errors fail the run.
  *
  * Warnings never fail the run, with one exception: UNSAFE_VAR_ASSIGNMENT ("assignment to
  * innerHTML with dynamic values") is ratcheted against scripts/lint-ext.baseline.json, so the
@@ -18,7 +16,6 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const BASELINE = path.join(__dirname, 'lint-ext.baseline.json');
-const EXPECTED_CHROME_ERRORS = new Set(['MANIFEST_FIELD_UNSUPPORTED', 'EXTENSION_ID_REQUIRED']);
 const RATCHETED = 'UNSAFE_VAR_ASSIGNMENT';
 
 const run = (cmd, args) => spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, shell: process.platform === 'win32' });
@@ -32,17 +29,17 @@ const update = process.argv.includes('--update-baseline');
 const next = {};
 let failed = false;
 
-for (const target of ['firefox', 'chrome']) {
+for (const target of ['firefox']) {
   const r = run('npx', ['--yes', 'web-ext@8', 'lint', '--source-dir', `dist/${target}`, '--no-config-discovery', '--output', 'json']);
   let report;
   try { report = JSON.parse(r.stdout); } catch (e) { console.error(`${target}: web-ext produced no report\n${r.stderr}`); process.exit(2); }
 
-  const errors = report.errors.filter(e => target !== 'chrome' || !EXPECTED_CHROME_ERRORS.has(e.code));
+  const errors = report.errors;
   const counts = {};
   report.warnings.forEach(w => { counts[w.code] = (counts[w.code] || 0) + 1; });
   next[target] = { [RATCHETED]: counts[RATCHETED] || 0 };
 
-  console.log(`\n${target}: ${errors.length} error(s), ${report.warnings.length} warning(s)` + (target === 'chrome' ? `  (ignoring ${[...EXPECTED_CHROME_ERRORS].join(', ')}: Firefox-only checks)` : ''));
+  console.log(`\n${target}: ${errors.length} error(s), ${report.warnings.length} warning(s)`);
   for (const e of errors) { console.log(`  ERROR ${e.code}: ${e.message}${e.file ? `  [${e.file}${e.line ? ':' + e.line : ''}]` : ''}`); failed = true; }
   console.log('  warnings by code: ' + (Object.entries(counts).map(([k, v]) => `${k} ×${v}`).join(', ') || 'none'));
 

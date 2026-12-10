@@ -5,8 +5,7 @@
  *   node scripts/sync.js --write  # fix it
  *
  * Single sources of truth:
- *   version  -> src/manifest.chrome.json  (the Firefox manifest, package.json and the README follow it)
- *   SDK      -> sdk/tabsboard-widget-sdk.js (the hello-widget example carries a copy so it runs standalone)
+ *   version  -> src/manifest.json  (package.json and the README follow it)
  */
 const fs = require('fs');
 const path = require('path');
@@ -23,10 +22,10 @@ function note(file, what, fix) {
 }
 
 // ---- version
-const chromePath = path.join(ROOT, 'src/manifest.chrome.json');
-const version = JSON.parse(read(chromePath)).version;
+const manifestPath = path.join(ROOT, 'src/manifest.json');
+const version = JSON.parse(read(manifestPath)).version;
 
-for (const file of [path.join(ROOT, 'src/manifest.firefox.json'), path.join(ROOT, 'package.json')]) {
+for (const file of [path.join(ROOT, 'package.json')]) {
   const raw = read(file);
   const json = JSON.parse(raw);
   if (json.version !== version) {
@@ -46,15 +45,8 @@ if (readmeVersion !== version) {
   });
 }
 
-// ---- SDK copy
-const sdk = path.join(ROOT, 'sdk/tabsboard-widget-sdk.js');
-const copy = path.join(ROOT, 'examples/hello-widget/tabsboard-widget-sdk.js');
-if (!fs.existsSync(copy) || read(copy) !== read(sdk)) {
-  note(copy, 'differs from sdk/tabsboard-widget-sdk.js', () => fs.copyFileSync(sdk, copy));
-}
-
 if (drift.length) {
   console.error('Out of sync (run `npm run sync` to fix):\n  - ' + drift.join('\n  - '));
   process.exit(1);
 }
-if (!write) console.log(`in sync (v${version}, SDK copy identical)`);
+if (!write) console.log(`in sync (v${version})`);

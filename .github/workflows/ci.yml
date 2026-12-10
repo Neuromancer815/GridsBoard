@@ -20,7 +20,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Version / SDK copy in sync, ESLint, bundle lint (cross-file names), unit tests.
+      # Version in sync, ESLint, bundle lint (cross-file names), unit tests.
       - run: npm run check
       - run: npm audit --audit-level=high
 
@@ -34,7 +34,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Builds both targets (verifying every referenced file exists), then lints them with web-ext.
+      # Builds the Firefox target (verifying every referenced file exists), then lints it with web-ext.
       - run: npm run lint:ext
 
   e2e:

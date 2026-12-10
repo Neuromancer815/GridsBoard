@@ -21,7 +21,7 @@ const html = fs.readFileSync(path.join(PAGE_DIR, 'index.html'), 'utf8');
 const scripts = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map(m => m[1]).filter(s => !/dexie\.min\.js$/.test(s));
 
 /* Names the common/*.js scripts attach to `self` (e.g. `self.Themes = …`), which static analysis can't see. */
-const NAMESPACES = ['ColorUtils', 'Favicons', 'Thumbs', 'SearchUtils', 'BookmarkSearch', 'PluginProtocol'];
+const NAMESPACES = ['ColorUtils', 'Favicons', 'Thumbs', 'SearchUtils', 'BookmarkSearch'];
 
 const segments = [];
 let code = '', line = 1;

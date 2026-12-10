@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from browser_stub import run, PAGE
 def settle(pg, ms=350): pg.wait_for_timeout(ms)
 def menu(pg):
-    pg.locator('#board > .widget .widget-header').first.click(button='right', position={'x': 6, 'y': 6}); settle(pg, 250)
+    pg.locator('#board > .widget .widget-header').first.click(button='right', position={'x': 40, 'y': 14}); settle(pg, 250)
 def col(pg): return pg.evaluate("(()=>{const c=Object.values(STATE.collections)[0];return [c.sortMode,c.viewMode]})()")
 def vis(pg, sel): return pg.evaluate("s=>{const n=document.querySelector(s);if(!n)return false;const b=n.getBoundingClientRect();return b.width>0&&b.height>0}", sel)
 with run('dark', path=PAGE) as (pg, errs):
@@ -14,6 +14,7 @@ with run('dark', path=PAGE) as (pg, errs):
     menu(pg)
     # rows are compact: no grid / segmented control inline, and the values are visible on the rows
     assert pg.locator('.dropdown-menu .size-grid, .dropdown-menu .width-row').count() == 0
+    assert pg.locator('[data-sub=size]').count() == 1
     sub = pg.inner_text('[data-sub=sort]'), pg.inner_text('[data-sub=view]'), pg.inner_text('[data-sub=size]')
     assert 'Manual' in sub[0] and 'Tiles' in sub[1] and '1 × 1' in sub[2], sub
 

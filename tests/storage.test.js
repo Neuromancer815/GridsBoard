@@ -24,7 +24,7 @@ const DB = require('../src/common/storage.js');
     boards: { b1: { id: 'b1', workspaceId: 'w1', name: 'B', order: 0 } },
     collections: { c1: { id: 'c1', workspaceId: 'w1', name: 'Reads', order: 0 } },
     widgets: { x1: { id: 'x1', workspaceId: 'w1', boardId: 'b1', type: 'collection', collectionId: 'c1', span: 1, rowSpan: 1, row: 1, col: 1 } },
-    bookmarks: {}, sessions: {}, trash: {} };
+    bookmarks: {} };
   for (let i = 0; i < 3000; i++) L.bookmarks['k' + i] = { id: 'k' + i, collectionId: 'c1', workspaceId: 'w1', title: 'T' + i, url: 'https://e.com/' + i, order: i, tags: ['a'] };
   store.tdb_data = L;
   const s1 = await DB.getState();
@@ -54,11 +54,11 @@ const DB = require('../src/common/storage.js');
   // ---- 3. create / delete / settings merge
   const bm = await DB.createBookmark('c1', 'w1', { title: 'New', url: 'https://n.com' });
   let s3 = await DB.getState(); assert.ok(s3.bookmarks[bm.id]);
-  await DB.softDeleteBookmarks([bm.id]);
-  s3 = await DB.getState(); assert.ok(!s3.bookmarks[bm.id], 'deleted row removed'); assert.ok(Object.keys(s3.trash).length === 1, 'trash row added');
+  await DB.deleteBookmarks([bm.id]);
+  s3 = await DB.getState(); assert.ok(!s3.bookmarks[bm.id], 'deleted row removed');
   await DB.updateSettings({ dashboard: { columns: 6 }, showPreviews: true });
   s3 = await DB.getState(); assert.strictEqual(DB.settingsOf(s3).dashboard.columns, 6); assert.strictEqual(DB.settingsOf(s3).themeId, 'dark');
-  console.log('3 create/delete/trash/settings merge ok');
+  console.log('3 create/delete/settings merge ok');
 
   // ---- 4. concurrent writers don't lose updates
   await Promise.all(Array.from({ length: 40 }, (_, i) => DB.updateBookmark('k' + (100 + i), { notes: 'n' + i })));

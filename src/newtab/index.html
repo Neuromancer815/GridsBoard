@@ -19,28 +19,8 @@
     <div id="workspace-menu" class="dropdown-menu hidden"></div>
   </div>
 
-  <nav class="top-nav">
-    <button class="top-nav-btn active" id="nav-collections-btn" data-nav="collections">
-      <span class="nav-ic"></span> Collections
-    </button>
-    <button class="top-nav-btn" id="nav-sessions-btn" data-nav="sessions">
-      <span class="nav-ic"></span> Sessions
-    </button>
-  </nav>
-
-  <div class="topbar-center">
-    <button id="search-trigger" class="search-trigger" title="Command palette (Ctrl K or /)">
-      <span class="search-ic"></span>
-      <span>Jump to a bookmark, tab, or command…</span>
-      <kbd id="search-shortcut-kbd">Ctrl K</kbd>
-    </button>
-  </div>
-
   <div class="topbar-right">
     <button id="shortcuts-btn" class="icon-btn" title="Keyboard shortcuts (?)"></button>
-    <button id="trash-btn" class="icon-btn" title="Open trash (G)">
-      <span id="trash-badge" class="badge hidden">0</span>
-    </button>
     <button id="settings-btn" class="icon-btn" title="Settings (S)"></button>
   </div>
 </header>
@@ -68,34 +48,9 @@
       <div id="board" class="board"></div>
     </div>
 
-    <!-- Sessions view -->
-    <div id="view-sessions" class="hidden">
-      <div class="main-toolbar">
-        <button id="save-window-session-btn" class="primary-btn"><span class="btn-ic"></span> Save current window</button>
-        <button id="save-all-session-btn" class="mini-btn">Save all windows</button>
-        <input id="session-filter-input" class="filter-input" type="text" placeholder="Filter sessions…">
-        <span id="sessions-summary" class="sessions-summary"></span>
-      </div>
-      <div id="sessions-grid" class="sessions-grid"></div>
-    </div>
-
   </main>
 </div>
 
-
-<!-- Command palette -->
-<div id="palette-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Command palette">
-  <div class="palette">
-    <div class="palette-head">
-      <span class="palette-head-ic" data-icon="search" aria-hidden="true"></span>
-      <input id="palette-input" type="text" placeholder="Search bookmarks, tabs, themes, settings, and commands…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-results" aria-autocomplete="list" aria-label="Command palette search" />
-      <kbd class="palette-head-kbd" aria-hidden="true">esc</kbd>
-    </div>
-    <div id="palette-crumb" class="palette-crumb hidden"></div>
-    <div id="palette-results" class="palette-results" role="listbox" aria-label="Results"></div>
-    <div id="palette-foot" class="palette-foot" aria-hidden="true"></div>
-  </div>
-</div>
 
 <!-- Generic modal (bookmark edit, collection edit, workspace edit) -->
 <div id="modal-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Dialog">
@@ -172,7 +127,7 @@
                 <label class="switch"><input type="checkbox" id="setting-animations"><span class="switch-track"><span class="switch-thumb"></span></span></label>
               </div>
               <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Blur behind popups</span><span class="switch-desc">Frosted-glass backdrop behind modals, the command palette, and settings.</span></span>
+                <span class="switch-text"><span class="switch-title">Blur behind popups</span><span class="switch-desc">Frosted-glass backdrop behind modals and settings.</span></span>
                 <label class="switch"><input type="checkbox" id="setting-popup-blur"><span class="switch-track"><span class="switch-thumb"></span></span></label>
               </div>
             </div>
@@ -246,7 +201,7 @@
             </div>
             <div class="settings-group-head">
               <h3>Your own themes</h3>
-              <p>Build a palette from scratch — the page re-themes as you pick. Saved themes join the grid above, the Auto light/dark slots, and the command palette.</p>
+              <p>Build a palette from scratch — the page re-themes as you pick. Saved themes join the grid above and the Auto light/dark slots.</p>
             </div>
             <div class="settings-row">
               <div class="btn-row">
@@ -264,17 +219,7 @@
           <div class="settings-group">
             <div class="settings-group-head">
               <h3>Board layout</h3>
-              <p>Widgets snap to a resizable grid.</p>
-            </div>
-            <div class="settings-row" id="row-board-cols">
-              <label>Board width</label>
-              <div class="segmented" id="boardcols-toggle">
-                <button data-val="3">3 cols</button>
-                <button data-val="4">4 cols</button>
-                <button data-val="5">5 cols</button>
-                <button data-val="6">6 cols</button>
-              </div>
-              <div class="hint-text">How many columns widgets snap to. Resize a widget by its edge, or drag it onto another to swap.</div>
+              <p>Widgets sit on an 8-column cell grid (rows grow as needed). Drag a widget by its title bar to move it, drag any edge or corner to resize, double-click an empty cell to place a new collection there, and use ⋯ → Size for preset rectangle sizes.</p>
             </div>
           </div>
           <div class="settings-group">
@@ -301,16 +246,8 @@
             </div>
             <div class="settings-row">
               <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Topbar search bar</span><span class="switch-desc">The "Jump to…" search in the header.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-show-topbar-search"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
                 <span class="switch-text"><span class="switch-title">Shortcuts button</span><span class="switch-desc">The keyboard-shortcuts button in the header.</span></span>
                 <label class="switch"><input type="checkbox" id="setting-show-shortcuts-button"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Trash button</span><span class="switch-desc">The trash button in the header.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-show-trash-button"><span class="switch-track"><span class="switch-thumb"></span></span></label>
               </div>
             </div>
           </div>
@@ -324,7 +261,7 @@
             </div>
             <div class="settings-row">
               <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Confirm before deleting permanently</span><span class="switch-desc">Ask for confirmation before emptying the trash or purging an item.</span></span>
+                <span class="switch-text"><span class="switch-title">Confirm before deleting permanently</span><span class="switch-desc">Ask for confirmation before deleting a bookmark or collection.</span></span>
                 <label class="switch"><input type="checkbox" id="setting-confirm-delete"><span class="switch-track"><span class="switch-thumb"></span></span></label>
               </div>
               <div class="switch-row">
@@ -357,7 +294,7 @@
           <div class="settings-group">
             <div class="settings-group-head">
               <h3>Search</h3>
-              <p>The engine used when a query isn't a match — from the address bar, the palette, or a plain search.</p>
+              <p>The engine used when an address-bar query isn't a match.</p>
             </div>
             <div class="settings-row">
               <label>Web search engine</label>
@@ -366,34 +303,12 @@
                 <button data-val="duckduckgo">DuckDuckGo</button>
                 <button data-val="bing">Bing</button>
               </div>
-              <div class="hint-text">Address-bar queries and the Search the web command use this engine.</div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-head">
-              <h3>Sessions</h3>
-              <p>How saved sessions are handled.</p>
-            </div>
-            <div class="settings-row">
-              <div class="switch-row">
-                <span class="switch-text"><span class="switch-title">Confirm before restoring</span><span class="switch-desc">Ask before a session's tabs are reopened.</span></span>
-                <label class="switch"><input type="checkbox" id="setting-confirm-restore-session"><span class="switch-track"><span class="switch-thumb"></span></span></label>
-              </div>
+              <div class="hint-text">Address-bar (`tb`) queries use this engine.</div>
             </div>
           </div>
         </div>
 
         <div class="settings-panel" id="panel-widgets">
-          <div class="settings-group">
-            <div class="settings-group-head">
-              <h3>Widget plugins</h3>
-              <p>Third-party widgets run in a sandbox and only get the permissions you allow.</p>
-            </div>
-            <div class="settings-row">
-              <div id="plugin-list" class="plugin-list"></div>
-              <button type="button" class="mini-btn" id="plugin-install-btn">Install plugin…</button>
-            </div>
-          </div>
           <div class="settings-group">
             <div class="settings-group-head">
               <h3>Browser-data widgets</h3>
@@ -623,7 +538,7 @@
             <div class="settings-row action-row">
               <div class="action-row-text">
                 <div class="switch-title">Reset to defaults</div>
-                <div class="switch-desc">Puts this workspace's settings back to the factory defaults. Your themes and trash settings are shared and stay as they are.</div>
+                <div class="switch-desc">Puts this workspace's settings back to the factory defaults. Your custom themes are shared and stay as they are.</div>
               </div>
               <button id="ws-settings-reset-btn" class="mini-btn danger">Reset…</button>
             </div>
@@ -639,29 +554,13 @@
           </div>
           <div class="settings-group">
             <div class="settings-group-head">
-              <h3>Trash</h3>
-              <p>How long deleted bookmarks stick around before being purged. There is one trash for every workspace, so this applies to all of them.</p>
-            </div>
-            <div class="settings-row">
-              <label>Keep deleted bookmarks for</label>
-              <div class="segmented" id="trash-retention">
-                <button data-val="0">Forever</button>
-                <button data-val="7">7 days</button>
-                <button data-val="30">30 days</button>
-                <button data-val="90">90 days</button>
-              </div>
-              <div class="hint-text">Items older than this are purged automatically. Forever keeps everything until you empty the trash manually.</div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-head">
               <h3>Danger zone</h3>
               <p>Reset the whole dashboard back to a fresh install.</p>
             </div>
             <div class="settings-row danger-row">
               <div class="danger-row-text">
                 <div class="switch-title">Clear all data</div>
-                <div class="switch-desc">Permanently deletes every workspace, board, collection, bookmark, session, widget, and every workspace's settings.</div>
+                <div class="switch-desc">Permanently deletes every workspace, board, collection, bookmark, widget, and every workspace's settings.</div>
               </div>
               <button id="danger-clear-all-btn" class="mini-btn danger">Clear all data…</button>
             </div>
@@ -685,24 +584,7 @@
       <div class="commands-list-title">Global commands <span class="hint-text">(remappable in your browser)</span></div>
       <ul class="shortcut-list-big" id="commands-list"></ul>
     </div>
-    <div class="hint-text">Local shortcuts work while the dashboard has focus. Global commands can be remapped at <code>chrome://extensions/shortcuts</code> (or the Firefox add-on shortcuts page).</div>
-  </div>
-</div>
-
-<!-- Trash panel -->
-<div id="trash-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Trash">
-  <div class="modal trash-modal">
-    <div class="modal-header-row">
-      <div class="modal-heading">
-        <div class="modal-title-line"><h2>Trash</h2><span class="count-pill" id="trash-count-pill" hidden>0</span></div>
-        <p class="modal-subtitle" id="trash-summary">Deleted collections and bookmarks land here.</p>
-      </div>
-    </div>
-    <div id="trash-list" class="trash-list"></div>
-    <div class="modal-actions">
-      <button id="empty-trash-btn" class="btn-danger" title="Permanently delete everything in trash">Empty trash</button>
-      <button id="trash-close-btn" class="primary-btn" title="Close trash (Esc)">Close</button>
-    </div>
+    <div class="hint-text">Local shortcuts work while the dashboard has focus. Global commands can be remapped on the Firefox add-on shortcuts page.</div>
   </div>
 </div>
 
@@ -715,11 +597,8 @@
 <script src="../common/thumbs.js"></script>
 <script src="../common/search.js"></script>
 <script src="../common/bmsearch.js"></script>
-<script src="../common/plugin-protocol.js"></script>
 <script src="widgets.js"></script>
-<script src="plugins.js"></script>
 <script src="bookmarks.js"></script>
-<script src="palette.js"></script>
 <script src="theme-builder.js"></script>
 <script src="settings.js"></script>
 <script src="dashboard.js"></script>

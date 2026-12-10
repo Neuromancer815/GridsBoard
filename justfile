@@ -3,10 +3,6 @@ dist := "dist"
 default:
     @just --list
 
-# Build the Chrome (MV3) extension into dist/chrome
-chrome:
-    node scripts/build.js chrome
-
 # Build the Firefox (MV2) extension into dist/firefox
 firefox:
     node scripts/build.js firefox
@@ -16,10 +12,10 @@ pack-firefox: firefox
     rm -f "GridsBoard-$(node -p "require('./{{dist}}/firefox/manifest.json').version")-fx.xpi"
     cd {{dist}}/firefox && zip -r -X "../../GridsBoard-$(node -p "require('./manifest.json').version")-fx.xpi" . -x '.*'
 
-# Build both browser targets
-build: chrome firefox
+# Build the Firefox extension
+build: firefox
 
-# Everything CI runs except the browser tests: version/SDK sync, lint, unit tests
+# Everything CI runs except the browser tests: version sync, lint, unit tests
 check:
     npm run check
 
@@ -31,7 +27,7 @@ e2e:
 lint-ext:
     npm run lint:ext
 
-# Fix version / SDK-copy drift (see scripts/sync.js)
+# Fix version drift (see scripts/sync.js)
 sync:
     npm run sync
 

@@ -18,7 +18,7 @@ with run('dark', path=PAGE) as (pg, errs):
     # Settings -> Board keeps the column picker (grid only)
     pg.evaluate('openSettings()'); settle(pg, 300)
     pg.click('.settings-tab[data-tab=board]'); settle(pg, 200)
-    assert vis(pg, '#row-board-cols')
+    assert pg.locator('#row-board-cols').count() == 0  # fixed 8-column cell board, no width setting
     pg.keyboard.press('Escape'); settle(pg, 300)
     # the bookmark popup, with the favicon / title / host header
     pg.locator('.bookmark-item, .bookmark-tile').first.hover()

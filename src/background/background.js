@@ -1,15 +1,6 @@
-/* TabsBoard — background script
- * Runs as an MV3 service worker in Chrome and an MV2 background page in Firefox.
- * Uses callback-style chrome.* APIs throughout, which both browsers support,
- * so the exact same file works unmodified in both builds.
- */
-
-// Chrome MV3 service worker: pull in Dexie + storage.js via importScripts.
-// Firefox MV2 background page instead loads them via <script> tags in
-// background.html, so TabsDB is already a global there.
-if (typeof importScripts === 'function' && typeof TabsDB === 'undefined') {
-  importScripts('../common/dexie.min.js', '../common/storage.js');
-}
+/* GridsBoard — background script (Firefox MV2 background page).
+ * Dexie + storage.js load via <script> tags in background.html,
+ * so TabsDB is already a global here. */
 const DB = (typeof TabsDB !== 'undefined') ? TabsDB : self.TabsDB;
 
 const CONTEXT_MENU_PAGE = 'tdb-add-page';
@@ -27,14 +18,6 @@ chrome.runtime.onStartup && chrome.runtime.onStartup.addListener(() => {
   rebuildContextMenus();
 });
 
-async function runTrashPurge() {
-  try {
-    const state = await DB.getState();
-    const days = DB.settingsOf(state).trashRetentionDays || 0;   // shared: one trash for every workspace
-    await DB.purgeExpiredTrash(days);
-  } catch (e) { /* non-fatal */ }
-}
-
 /* A fingerprint of every workspace's "how many history / top-site entries to
    keep" settings, so a change in any workspace re-syncs the mirrored collections. */
 function syncCountsOf(state) {
@@ -44,21 +27,18 @@ function syncCountsOf(state) {
   }).join('|');
 }
 
-/* chrome.alarms keeps housekeeping running even when the worker/page is
-   idle: the trash purge runs every 12h and browser data syncs every 5 min. */
+/* chrome.alarms keeps housekeeping running even when the page is
+   idle: browser data syncs every 5 min. */
 async function syncAlarms() {
   if (!chrome.alarms) return;
-  chrome.alarms.create('tdb-trash-purge', { periodInMinutes: 12 * 60 });
   chrome.alarms.create('tdb-browser-sync', { periodInMinutes: 5 });
 }
 if (chrome.alarms) {
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === 'tdb-trash-purge') runTrashPurge();
-    else if (alarm.name === 'tdb-browser-sync') runBrowserDataSync();
+    if (alarm.name === 'tdb-browser-sync') runBrowserDataSync();
   });
 }
 
-runTrashPurge();
 syncAlarms();
 
 /* ---- Browser-data collection sync ---- */
@@ -335,12 +315,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'GET_OPEN_TABS': {
         const tabs = await new Promise(res => chrome.tabs.query({ currentWindow: true }, res));
         sendResponse({ tabs: tabs.map(t => ({ id: t.id, index: t.index, windowId: t.windowId, title: t.title, url: t.url, favIconUrl: t.favIconUrl, active: t.active, pinned: t.pinned, mutedInfo: t.mutedInfo, audible: t.audible, discarded: t.discarded, canGoBack: t.canGoBack, canGoForward: t.canGoForward })) });
-        break;
-      }
-      case 'GET_ALL_TABS': {
-        // Every tab across every open window — used for "save all windows" sessions.
-        const tabs = await new Promise(res => chrome.tabs.query({}, res));
-        sendResponse({ tabs: tabs.map(t => ({ id: t.id, title: t.title, url: t.url, favIconUrl: t.favIconUrl, windowId: t.windowId })) });
         break;
       }
       case 'GET_WINDOW_COUNT': {
@@ -655,18 +629,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         break;
       }
-      case 'RESTORE_SESSION': {
-        const urls = (msg.tabs || []).map(t => t.url).filter(Boolean);
-        if (!urls.length) { sendResponse({ ok: false, error: 'no urls' }); break; }
-        if (msg.newWindow) {
-          chrome.windows.create({ url: urls, focused: true }, (win) => {
-            sendResponse({ ok: !!win, error: chrome.runtime.lastError ? chrome.runtime.lastError.message : undefined });
-          });
-        } else {
-          createTabsInOrder(urls, () => sendResponse({ ok: true }));
-        }
-        break;
-      }
       case 'TEST_NOTIFICATION': {
         sendResponse(await showNotification('test', 'This is how browser notifications look with your settings.'));
         break;
@@ -674,25 +636,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'REBUILD_MENUS': {
         await rebuildContextMenus();
         sendResponse({ ok: true });
-        break;
-      }
-      case 'SEARCH_WEB': {
-        // chrome.search.query (Chrome) and chrome.search.search (Firefox)
-        // run a search in the browser's engine of choice. If the API is
-        // missing we report back ok:false so the caller can fall back to
-        // opening a search URL itself.
-        const text = (msg && msg.text || '').trim();
-        if (!text || !chrome.search || (!chrome.search.query && !chrome.search.search)) {
-          sendResponse({ ok: false });
-          break;
-        }
-        try {
-          let p;
-          if (chrome.search.query) p = chrome.search.query({ text, disposition: 'NEW_TAB' });
-          else p = chrome.search.search({ query: text, disposition: 'NEW_TAB' });
-          if (p && typeof p.then === 'function') p.then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
-          else sendResponse({ ok: true });
-        } catch (e) { sendResponse({ ok: false }); }
         break;
       }
       case 'GET_COMMANDS': {
@@ -856,9 +799,6 @@ chrome.tabs.onActivated.addListener(broadcastTabsChanged);
 chrome.windows.onCreated.addListener(broadcastTabsChanged);
 chrome.windows.onRemoved.addListener(broadcastTabsChanged);
 chrome.windows.onFocusChanged.addListener(broadcastTabsChanged);
-if (chrome.sessions && chrome.sessions.onChanged) {
-  chrome.sessions.onChanged.addListener(broadcastTabsChanged);
-}
 
 /* Downloads mirroring: the browser fires chrome.downloads.onChanged for
    every state/location change, so we push DOWNLOADS_CHANGED to open
@@ -879,11 +819,10 @@ if (chrome.downloads && chrome.downloads.onChanged) {
 }
 
 /* Address-bar integration (chrome.omnibox). Type "tb <query>" in the
-   address bar to search collections, bookmarks, and sessions. Suggestions
+   address bar to search collections and bookmarks. Suggestions
    carry real destination URLs, so the omnibox shows where each entry goes:
    - bookmark entries open that URL,
    - collection entries open the dashboard focused on that widget,
-   - session entries open the dashboard's Sessions view,
    - a plain query is searched with the saved web engine. */
 const SEARCH_URLS = {
   google: 'https://www.google.com/search?q=',
@@ -897,7 +836,7 @@ function openWebSearch(q) {
   });
 }
 if (chrome.omnibox) {
-  chrome.omnibox.setDefaultSuggestion({ description: 'GridsBoard — search collections, bookmarks & sessions' });
+  chrome.omnibox.setDefaultSuggestion({ description: 'GridsBoard — search collections & bookmarks' });
   chrome.omnibox.onInputChanged.addListener((text, suggest) => {
     const q = (text || '').trim().toLowerCase();
     if (!q || !chrome.omnibox) { suggest([]); return; }
@@ -915,13 +854,6 @@ if (chrome.omnibox) {
         .filter(b => (b.title || '').toLowerCase().includes(q) || (b.url || '').toLowerCase().includes(q))
         .slice(0, 6)
         .forEach(b => push(b.url, 'Bookmark: ' + (b.title || b.url)));
-      Object.values(state.sessions)
-        .filter(s => (s.name || '').toLowerCase().includes(q))
-        .slice(0, 5)
-        .forEach(s => {
-          const n = (s.tabs || []).length;
-          push(chrome.runtime.getURL('newtab/index.html#view=sessions'), `Session · ${n} tab${n === 1 ? '' : 's'} · ` + s.name);
-        });
       suggest(matches.slice(0, 8));
     });
   });

@@ -1,7 +1,7 @@
   /* Settings panel + keyboard-shortcuts popup. Composes with the other newtab
    modules via the shared global scope (see index.html). */
   /* ============ SETTINGS PANEL ============ */
-  function openSettings() { if (themeBuilder) closeThemeBuilder(); renderThemeGrids(); populateFontSelect(); syncSettingsUI(); renderPluginSettings(); showOverlay('#settings-overlay'); }
+  function openSettings() { if (themeBuilder) closeThemeBuilder(); renderThemeGrids(); populateFontSelect(); syncSettingsUI(); showOverlay('#settings-overlay'); }
   // Closing Settings always drops the builder: its DOM must not survive into the
   // next open, and its live preview goes with it. endThemePreview() is a no-op
   // when nothing is being previewed.
@@ -154,7 +154,6 @@
     $('#setting-popup-blur').onchange = async (e) => { await DB.updateSettings({ popupBlur: e.target.checked }); await reload(); };
 
     $$('#viewmode-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ viewMode: b.dataset.val }); await reload(); syncSettingsUI(); });
-    $$('#boardcols-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ dashboard: { columns: parseInt(b.dataset.val, 10) } }); await reload(); syncSettingsUI(); });
 
     $('#setting-confirm-delete').onchange = async (e) => { await DB.updateSettings({ confirmDelete: e.target.checked }); await reload(); };
     $('#setting-open-in-new-tab').onchange = async (e) => { await DB.updateSettings({ openBookmarksInNewTab: e.target.checked }); await reload(); };
@@ -170,9 +169,7 @@
     $('#setting-show-previews').onchange = async (e) => { await DB.updateSettings({ showPreviews: e.target.checked }); await reload(); };
     wireNotificationSettings();
 
-    $('#setting-show-topbar-search').onchange = async (e) => { await DB.updateSettings({ showTopbarSearch: e.target.checked }); await reload(); };
     $('#setting-show-shortcuts-button').onchange = async (e) => { await DB.updateSettings({ showShortcutsButton: e.target.checked }); await reload(); };
-    $('#setting-show-trash-button').onchange = async (e) => { await DB.updateSettings({ showTrashButton: e.target.checked }); await reload(); };
     $$('#fontsize-toggle button').forEach(b => b.onclick = async () => { await DB.updateSettings({ interfaceFontSize: parseInt(b.dataset.val, 10) }); await reload(); syncSettingsUI(); });
     $$('#font-size-custom').forEach(inp => inp.onchange = async (e) => {
       const v = parseInt(e.target.value, 10);
@@ -181,9 +178,7 @@
 
     $$('#widget-clock-format button').forEach(b => b.onclick = async () => { await DB.updateSettings({ clockFormat: b.dataset.val }); await reload(); syncSettingsUI(); });
 
-    $('#setting-confirm-restore-session').onchange = async (e) => { await DB.updateSettings({ confirmRestoreSession: e.target.checked }); await reload(); };
 
-    $$('#trash-retention button').forEach(b => b.onclick = async () => { await DB.updateSettings({ trashRetentionDays: parseInt(b.dataset.val, 10) }); await reload(); syncSettingsUI(); });
 
     $('#setting-history-times').onchange = async (e) => { await DB.updateSettings({ historyShowTimes: e.target.checked }); await reload(); };
     $$('#history-count button').forEach(b => b.onclick = async () => { await DB.updateSettings({ historyCount: parseInt(b.dataset.val, 10) }); await reload(); syncSettingsUI(); });
@@ -229,7 +224,7 @@
       if (file) await startBackupImport(file);
     };
     $('#danger-clear-all-btn').onclick = async () => {
-      if (!(await uiConfirm('Clear ALL data? This permanently deletes every workspace, board, collection, bookmark, session, widget, and setting, and resets GridsBoard to a fresh install. This cannot be undone.', { title: 'Clear all data', okLabel: 'Clear all data', danger: true }))) return;
+      if (!(await uiConfirm('Clear ALL data? This permanently deletes every workspace, board, collection, bookmark, widget, and setting, and resets GridsBoard to a fresh install. This cannot be undone.', { title: 'Clear all data', okLabel: 'Clear all data', danger: true }))) return;
       await DB.clearAll();
       await reload();
       applySettings();
@@ -598,7 +593,6 @@
     $('#setting-popup-blur').checked = s.popupBlur !== false;
 
     $$('#viewmode-toggle button').forEach(b => b.classList.toggle('active', b.dataset.val === s.viewMode));
-    $$('#boardcols-toggle button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === ((s.dashboard && s.dashboard.columns) || 4)));
 
     $('#setting-confirm-delete').checked = s.confirmDelete !== false;
     $('#setting-open-in-new-tab').checked = !!s.openBookmarksInNewTab;
@@ -610,8 +604,6 @@
       if (si && DB.storageStats) DB.storageStats().then(st => {
         const c = st.counts, mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
         const parts = [`${c.bookmarks} bookmark${c.bookmarks === 1 ? '' : 's'}`, `${c.collections} collection${c.collections === 1 ? '' : 's'}`, `${c.widgets} widget${c.widgets === 1 ? '' : 's'}`];
-        if (c.sessions) parts.push(`${c.sessions} session${c.sessions === 1 ? '' : 's'}`);
-        if (c.trash) parts.push(`${c.trash} in trash`);
         si.textContent = parts.join(' · ') + (st.usage != null ? ` — using ${mb(st.usage)} of browser storage.` : '.');
       }).catch(() => { si.textContent = 'Storage details unavailable.'; });
     }
@@ -626,9 +618,7 @@
         });
       } }
 
-    $('#setting-show-topbar-search').checked = s.showTopbarSearch !== false;
     $('#setting-show-shortcuts-button').checked = s.showShortcutsButton !== false;
-    $('#setting-show-trash-button').checked = s.showTrashButton !== false;
     $$('#fontsize-toggle button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (s.interfaceFontSize || 100)));
     $$('#font-size-custom').forEach(inp => inp.value = (s.interfaceFontSize || 100));
     const fontSel = $('#interface-font');
@@ -644,9 +634,7 @@
 
     $$('#widget-clock-format button').forEach(b => b.classList.toggle('active', b.dataset.val === (s.clockFormat || '24')));
 
-    $('#setting-confirm-restore-session').checked = s.confirmRestoreSession === true;
 
-    $$('#trash-retention button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (s.trashRetentionDays || 0)));
     $('#setting-history-times').checked = s.historyShowTimes !== false;
     $$('#history-count button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.val, 10) === (s.historyCount || 10)));
     $$('#history-count-custom').forEach(inp => inp.value = (s.historyCount || 10));
@@ -688,7 +676,7 @@
   async function resetWorkspaceSettingsFlow() {
     const cur = STATE.workspaces[activeWorkspaceId()];
     if (!cur) return;
-    if (!(await uiConfirm(`Reset the settings of “${cur.name}” to the defaults? Other workspaces, your custom themes and the trash settings are not affected.`, { title: 'Reset workspace settings', okLabel: 'Reset', danger: true }))) return;
+    if (!(await uiConfirm(`Reset the settings of “${cur.name}” to the defaults? Other workspaces and your custom themes are not affected.`, { title: 'Reset workspace settings', okLabel: 'Reset', danger: true }))) return;
     await undoableWorkspaceSettingsChange(cur.id, `Settings of “${cur.name}” reset to the defaults`, () => DB.resetWorkspaceSettings(cur.id));
   }
 
@@ -714,7 +702,6 @@
         ? new Date(info.exportedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
       const shownNames = info.workspaceNames.slice(0, 4).map(n => `“${escapeHtml(n)}”`).join(', ') + (info.workspaceNames.length > 4 ? ` and ${info.workspaceNames.length - 4} more` : '');
       const counts = [backupPlural(info.workspaces, 'workspace'), backupPlural(info.collections, 'collection'), backupPlural(info.bookmarks, 'bookmark')];
-      if (info.sessions) counts.push(backupPlural(info.sessions, 'session'));
       $('#modal-box').className = 'modal import-modal';
       $('#modal-box').innerHTML = `
         <h2>Import backup</h2>

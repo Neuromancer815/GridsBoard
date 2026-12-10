@@ -5,8 +5,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from browser_stub import run, PAGE
 def settle(pg, ms=400): pg.wait_for_timeout(ms)
 def menu(pg):
-    pg.locator('#board > .widget .widget-header').first.click(button='right', position={'x': 6, 'y': 6}); settle(pg, 250)
-def bg(pg): return pg.evaluate("document.querySelector('#board > .widget').style.background")
+    pg.locator('#board > .widget .widget-header').first.click(button='right', position={'x': 40, 'y': 14}); settle(pg, 250)
+def bg(pg): return pg.evaluate("document.querySelector('#board > .widget').style.getPropertyValue('--widget-bg')")
 with run('dark', path=PAGE) as (pg, errs):
     settle(pg)
     # one board only: no "Move to board" entry, and no doubled dividers

@@ -1,4 +1,4 @@
-/* Shared pure helpers: fuzzy string matching for the command palette and
+/* Shared pure helpers: fuzzy string matching for
    safe HTML escaping. No chrome/DOM dependencies, so a single copy of this
    logic can be unit-tested in node and reused by any page. Load it before
    the file that uses `SearchUtils` (script order in index.html handles this).
@@ -12,7 +12,7 @@
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  /* Fuzzy matcher for the command palette: query characters must appear in
+  /* Fuzzy matcher: query characters must appear in
      order in the target (not necessarily adjacent), so "gcal" matches "Google
      Calendar" and skipped letters still find things. Returns null when the
      query isn't a subsequence, or { score, indices } — indices are the matched

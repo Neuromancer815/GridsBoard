@@ -1,6 +1,6 @@
   /* Widget-board rendering: workspace bar, the reconciled grid,
    widget renderers and the drag/resize/drop indicators. Pure classic script
-   that composes with dashboard.js/bookmarks.js/palette.js/settings.js via the
+   that composes with dashboard.js/bookmarks.js/settings.js via the
    shared global scope — see index.html for load order. */
   /* ============ WORKSPACE BAR ============ */
   function renderWorkspaceBar() {
@@ -98,7 +98,7 @@
     showDropdown(menu, rect, 240);
   }
   /* ============ BOARD (widgets) ============ */
-  const filterQueryFor = { collections: '', sessions: '' };
+  const filterQueryFor = { collections: '' };
   let bmFilter = new Map(); // collectionId -> Set of bookmark ids to show while the filter box is active
 
   function boardViewVisibleWidgets(all) {
@@ -106,13 +106,11 @@
   }
 
   function renderBoard() {
-    $('#view-collections').classList.remove('hidden');
-    $('#view-sessions').classList.add('hidden');
     renderBoardSwitcher();
     const board = $('#board');
     const focus = captureFocusState();
     // The filter box searches collection names AND the bookmarks inside them
-    // (title, tags, site, URL, description, notes — same engine as the palette).
+    // (title, tags, site, URL, description, notes).
     // A collection whose name matches shows in full; one that only matches
     // through some of its bookmarks shows just those bookmarks.
     const q = filterQueryFor.collections.trim();
@@ -173,6 +171,7 @@
       board.insertBefore(node, ref);
     });
 
+    layoutBoardCells();
     restoreFocusState(focus);
     syncLiveCards();
     updateBulkBar();
@@ -196,6 +195,7 @@
         }
       };
       mix(w.tintColor); mix(w.tintColor && tintBaseColor());   // the card's own background, and the theme colour it is mixed into
+      mix(JSON.stringify(DB.normalizeCells(w)));   // footprint: a moved/resized card must rebuild so its handlers see fresh cells
       mix(col.name); mix(col.color); mix(col.pinned); mix(col.sortMode);
       mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource);
       const only = bmFilter.get(col.id);
@@ -209,7 +209,6 @@
       mix(DB.settingsOf(STATE).showPreviews);
       return 'col:' + w.id + ':' + h + ':' + bookmarksForCollection(col.id).length + (only ? ':f' + only.size : '');
     }
-    if (w.type === 'plugin') return pluginRenderSig(w); // ignores w.data so saving never reloads the iframe
     // Canvas rectangles change on every drag; they're applied as CSS variables, so they must not force a rebuild.
     return JSON.stringify(w, (k, v) => (k === 'cx' || k === 'cy' || k === 'cw' || k === 'ch' || k === 'cz') ? undefined : v) + (w.tintColor ? '|' + tintBaseColor() : '');
   }
@@ -335,7 +334,6 @@
     if (w.type === 'topSites') return renderTopSitesWidget(w);
     if (w.type === 'downloads') return renderDownloadsWidget(w);
     if (w.type === 'history') return renderHistoryWidget(w);
-    if (w.type === 'plugin') return renderPluginWidget(w); // sandboxed third-party widget (plugins.js)
     return el('div');
   }
 
@@ -350,26 +348,19 @@
     card.dataset.span = String(w.span || 1);
     card.dataset.rowspan = String(w.rowSpan || 1);
     if (w.tintColor && CU) {
-      card.style.background = CU.mix(tintBaseColor(), w.tintColor, 0.16);
+      card.style.setProperty('--widget-bg', CU.mix(tintBaseColor(), w.tintColor, 0.16));
     }
-    // Board widgets auto-flow (CSS packs them top-left with no empty gaps);
-    // data-span/data-rowspan drive their size. No explicit grid cells.
+    const content = el('div', 'widget-content');
+    card.appendChild(content);
     const header = el('div', 'widget-header');
-    header.draggable = true;
     header.innerHTML = `
       <span class="widget-type-ic">${typeIcon}</span>
       ${titleHtml}
       ${headerExtrasHtml || ''}
       <button class="widget-menu-btn" data-act="menu">${ICONS.dots}</button>`;
-    header.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('application/x-tdb-widget', w.id);
-      header.classList.add('dragging');
-    });
-    header.addEventListener('dragend', () => header.classList.remove('dragging'));
-    card.appendChild(header);
-    wireWidgetReorderDropZone(card, w);
-    wireWidgetResizeHandle(card, w);
-    return { card, header };
+    content.appendChild(header);
+    wireWidgetMoveDrag(card, w, header);
+    return { card, header, content };
   }
 
   /* Shared "Background color" menu item + modal — available on every
@@ -412,99 +403,344 @@
     });
   }
 
-  /* True drag-to-resize: grab a handle on a widget's edge (right = width,
-     bottom = height, corner = both) and drag to change its grid span live,
-     snapping to whole columns/rows. The menu's 1–N pickers still work too —
-     this is just the direct-manipulation path. */
-  function getBoardMetrics() {
-    const boardEl = $('#board');
-    const rect = boardEl.getBoundingClientRect();
-    const style = getComputedStyle(boardEl);
-    const gap = parseFloat(style.columnGap || style.gap) || 18;
-    const cols = (DB.settingsOf(STATE).dashboard && DB.settingsOf(STATE).dashboard.columns) || 4;
-    const colWidth = (rect.width - gap * (cols - 1)) / cols;
-    return { cols, gap, colWidth };
+/* ============ CELL BOARD LAYOUT (8 columns x dynamic rows) ============
+   Widgets occupy sets of board cells (`w.cells`, [x, y] 0-based), so any
+   rectangle size. The board element is a
+   plain positioned container; each card is absolutely positioned by
+   percentage calc()s from its bounding box, and non-rectangular
+   footprints are clipped with a polygon tracing the cell union.
+   Layout is pure CSS once the --pos-* custom properties are set, so
+   window resizes just re-run CSS layout — no JS resize handling. */
+
+
+  function cellsBBoxOf(cells) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of cells) { if (x < minX) minX = x; if (y < minY) minY = y; if (x > maxX) maxX = x; if (y > maxY) maxY = y; }
+    return { minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1 };
   }
-  function spanWidthPx(span, metrics) { return metrics.colWidth * span + metrics.gap * (span - 1); }
 
-  function wireWidgetResizeHandle(card, w) {
-    // right edge — column span
-    const handleR = el('div', 'widget-resize-handle');
-    handleR.title = 'Drag to resize width';
-    // bottom edge — row span
-    const handleB = el('div', 'widget-resize-handle-b');
-    handleB.title = 'Drag to resize height';
-    // bottom-right corner — both at once
-    const handleC = el('div', 'widget-resize-handle-c');
-    handleC.title = 'Drag to resize width & height';
-    card.appendChild(handleR);
-    card.appendChild(handleB);
-    card.appendChild(handleC);
+  function boardWidgetsAll() {
+    const bid = activeBoardId();
+    return Object.values(STATE.widgets || {}).filter(w => w.boardId === bid && DB.WIDGET_TYPES.includes(w.type) && (w.type !== 'collection' || STATE.collections[w.collectionId]));
+  }
 
-    function rowSpanPx(rows, rowH, gap) { return rowH * rows + gap * (rows - 1); }
+  function boardRows() {
+    let rows = 1;
+    for (const w of boardWidgetsAll()) for (const [, y] of DB.normalizeCells(w)) if (y + 1 > rows) rows = y + 1;
+    return rows;
+  }
 
-    // liveSpan/liveRow live at this scope (not inside startResize) so that
-    // applyLiveSize — a sibling function — can read and update them. Declaring
-    // them inside startResize made applyLiveSize throw "liveSpan is not
-    // defined", which silently killed resizing on every card.
-    let liveSpan = 1;
-    let liveRow = 1;
+  function boardGapPx() {
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gap')) || 18;
+  }
 
-    function applyLiveSize() {
-      card.dataset.span = String(liveSpan);
-      card.dataset.rowspan = String(liveRow);
+  function boardCellPx(boardEl, rows) {
+    const rect = boardEl.getBoundingClientRect();
+    const gap = boardGapPx();
+    return { w: (rect.width - (DB.BOARD_COLS - 1) * gap) / DB.BOARD_COLS, h: (rect.height - (rows - 1) * gap) / rows, gap, rect };
+  }
+
+  /* Cell under a viewport point, or null outside the board / on a gap line. */
+  function cellFromPoint(clientX, clientY) {
+    const board = $('#board');
+    if (!board) return null;
+    const rows = boardRows();
+    const { w, h, gap, rect } = boardCellPx(board, rows);
+    if (w <= 0 || h <= 0) return null;
+    const x = Math.floor((clientX - rect.left + gap) / (w + gap));
+    const y = Math.floor((clientY - rect.top + gap) / (h + gap));
+    if (x < 0 || x >= DB.BOARD_COLS || y < 0 || y >= rows) return null;
+    if ((clientX - rect.left) - x * (w + gap) > w || (clientY - rect.top) - y * (h + gap) > h) return null;
+    return { x, y };
+  }
+
+  function occupiedByOthers(excludeId) {
+    const occ = new Set();
+    for (const w of boardWidgetsAll()) {
+      if (w.id === excludeId) continue;
+      for (const [x, y] of DB.normalizeCells(w)) occ.add(x + ',' + y);
     }
+    return occ;
+  }
 
-    function startResize(e, axes) {
+  function cellsOverlapOthers(cells, excludeId) {
+    const occ = occupiedByOthers(excludeId);
+    return cells.some(([x, y]) => occ.has(x + ',' + y));
+  }
+
+  function largestComponentOf(cells) {
+    const set = new Set(cells.map(([x, y]) => x + ',' + y));
+    let best = [];
+    while (set.size) {
+      const seed = set.values().next().value;
+      const comp = []; const stack = [seed]; set.delete(seed);
+      while (stack.length) {
+        const k = stack.pop(); comp.push(k);
+        const [x, y] = k.split(',').map(Number);
+        for (const n of [(x + 1) + ',' + y, (x - 1) + ',' + y, x + ',' + (y + 1), x + ',' + (y - 1)]) {
+          if (set.has(n)) { set.delete(n); stack.push(n); }
+        }
+      }
+      if (comp.length > best.length) best = comp;
+    }
+    return best.map(k => k.split(',').map(Number));
+  }
+
+  function setCellVars(el, cells, rows) {
+    const bb = cellsBBoxOf(cells);
+    const g = 'var(--gap)';
+    el.style.setProperty('--pos-left', `calc(${bb.minX} * ((100% - 7 * ${g}) / 8 + ${g}))`);
+    el.style.setProperty('--pos-top', `calc(${bb.minY} * ((100% - ${Math.max(0, rows - 1)} * ${g}) / ${rows} + ${g}))`);
+    el.style.setProperty('--pos-width', `calc(${bb.w} * ((100% - 7 * ${g}) / 8) + ${bb.w - 1} * ${g})`);
+    el.style.setProperty('--pos-height', `calc(${bb.h} * ((100% - ${Math.max(0, rows - 1)} * ${g}) / ${rows}) + ${bb.h - 1} * ${g})`);
+  }
+
+  function syncLayerEdges(layer, cells, rows) {
+    const bb = cellsBBoxOf(cells);
+    layer.classList.toggle('edge-top', bb.minY === 0);
+    layer.classList.toggle('edge-bottom', bb.maxY === rows - 1);
+    layer.classList.toggle('edge-left', bb.minX === 0);
+    layer.classList.toggle('edge-right', bb.maxX === DB.BOARD_COLS - 1);
+  }
+
+  function applyCellLayout(card, cells, rows) {
+    setCellVars(card, cells, rows);
+    const bb = cellsBBoxOf(cells);
+    card.style.setProperty('--content-left', '0%');
+    card.style.setProperty('--content-top', '0%');
+    card.style.setProperty('--content-width', '100%');
+    card.style.setProperty('--content-height', '100%');
+    card.dataset.span = String(bb.w);
+    card.dataset.rowspan = String(bb.h);
+    // The board-level resize handles track the same footprint.
+    const layer = document.querySelector(`#board > .widget-handles[data-for="${CSS.escape(card.dataset.widgetId || '')}"]`);
+    if (layer) { setCellVars(layer, cells, rows); syncLayerEdges(layer, cells, rows); }
+  }
+
+  /* Position every card (and the ghost tile) from stored cells. Runs on
+     each board pass; pure CSS handles window resizes between passes. */
+  function layoutBoardCells() {
+    const board = $('#board');
+    if (!board) return;
+    const all = boardWidgetsAll();
+    const cellsById = new Map();
+    let rows = 1;
+    const occ = new Set();
+    for (const w of all) {
+      const cells = DB.normalizeCells(w);
+      cellsById.set(w.id, cells);
+      for (const [x, y] of cells) { occ.add(x + ',' + y); if (y + 1 > rows) rows = y + 1; }
+    }
+    // The ghost tile must never expand the board: it only ever sits in a
+    // free cell of the rows the widgets already occupy. (Counting its
+    // would-be row re-divided the board on every reload, squishing all
+    // widgets and leaving a phantom buffer row at the bottom.)
+    let gx = 0, gy = 0, placed = false;
+    for (let y = 0; y < rows && !placed; y++) for (let x = 0; x < DB.BOARD_COLS; x++) {
+      if (!occ.has(x + ',' + y)) { gx = x; gy = y; placed = true; break; }
+    }
+    board.style.setProperty('--board-rows', String(rows));
+    board.querySelectorAll(':scope > .widget').forEach(card => {
+      const cells = cellsById.get(card.dataset.widgetId);
+      if (cells) applyCellLayout(card, cells, rows);
+    });
+    const ghost = board.querySelector(':scope > .widget-ghost');
+    if (ghost) {
+      applyCellLayout(ghost, [[gx, gy]], rows);
+      ghost.style.visibility = placed ? '' : 'hidden';
+    }
+    syncHandleLayers(board, cellsById, rows);
+  }
+
+  /* Resize handles live on board-level layers positioned exactly over
+     each widget but extending OUTSIDE its bounds, so grabbing a header
+     interior always moves and only grabbing an outside edge resizes.
+     The layer itself ignores pointer events; only handles catch them. */
+  function syncHandleLayers(board, cellsById, rows) {
+    const seen = new Set();
+    cellsById.forEach((cells, wid) => {
+      seen.add(wid);
+      let layer = board.querySelector(`:scope > .widget-handles[data-for="${CSS.escape(wid)}"]`);
+      if (!layer) {
+        layer = el('div', 'widget-handles');
+        layer.dataset.for = wid;
+        for (const dir of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
+          const handle = el('div', 'widget-resize-handle');
+          handle.dataset.dir = dir;
+          handle.title = 'Drag to resize';
+          layer.appendChild(handle);
+        }
+        board.appendChild(layer);
+        wireWidgetResizeHandles(layer, wid);
+      }
+      setCellVars(layer, cells, rows);
+      syncLayerEdges(layer, cells, rows);
+    });
+    board.querySelectorAll(':scope > .widget-handles').forEach(layer => {
+      if (!seen.has(layer.dataset.for)) layer.remove();
+    });
+  }
+
+  /* Grow/shrink a footprint from one edge. Growing extends only the rows
+     (or columns) that reach that edge, so L/T/U profiles are preserved;
+     shrinking crops the edge strip and keeps the largest piece. */
+  function applyEdgeResize(startCells, dir, dcx, dcy) {
+    const set = new Set(startCells.map(([x, y]) => x + ',' + y));
+    const bbox = () => cellsBBoxOf(Array.from(set).map(k => k.split(',').map(Number)));
+    const step = (axis, sign) => {
+      const bb = bbox();
+      if (axis === 'x') {
+        const edgeX = sign > 0 ? bb.maxX : bb.minX;
+        const rowsAtEdge = startCellsRows(set, bb, axis, edgeX);
+        for (const y of rowsAtEdge) {
+          const nx = edgeX + sign;
+          if (nx < 0 || nx >= DB.BOARD_COLS) continue;
+          set.add(nx + ',' + y);
+        }
+      } else {
+        const edgeY = sign > 0 ? bb.maxY : bb.minY;
+        const colsAtEdge = startCellsRows(set, bb, axis, edgeY);
+        for (const x of colsAtEdge) set.add(x + ',' + (edgeY + sign));
+      }
+    };
+    const crop = (axis, sign) => {
+      const bb = bbox();
+      set.forEach(k => {
+        const [x, y] = k.split(',').map(Number);
+        if (axis === 'x' ? (sign > 0 ? x === bb.maxX : x === bb.minX) : (sign > 0 ? y === bb.maxY : y === bb.minY)) set.delete(k);
+      });
+    };
+    function startCellsRows(s, bb, axis, edge) {
+      const out = new Set();
+      s.forEach(k => {
+        const [x, y] = k.split(',').map(Number);
+        if (axis === 'x' ? x === edge : y === edge) out.add(axis === 'x' ? y : x);
+      });
+      return Array.from(out);
+    }
+    const run = (axis, sign, steps) => {
+      const n = Math.abs(steps);
+      for (let i = 0; i < n; i++) {
+        if (!set.size) break;
+        if (steps > 0) step(axis, sign); else crop(axis, sign);
+      }
+    };
+    if (dir.includes('e')) run('x', 1, dcx);
+    if (dir.includes('w')) run('x', -1, -dcx);
+    if (dir.includes('s')) run('y', 1, dcy);
+    if (dir.includes('n')) run('y', -1, -dcy);
+    if (!set.size) return startCells;
+    return largestComponentOf(Array.from(set).map(k => k.split(',').map(Number)));
+  }
+
+  function cellsInBounds(cells) {
+    return cells.length > 0 && cells.every(([x, y]) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < DB.BOARD_COLS && y >= 0);
+  }
+
+  /* Pointer-drag a widget by its header: snaps to whole cells, previews
+     live, and refuses drops that would overlap another widget. */
+  function wireWidgetMoveDrag(card, w, header) {
+    header.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button, input, textarea, select, a, [contenteditable]')) return;
+      const board = $('#board');
+      if (!board) return;
+      const rows = boardRows();
+      const { w: cw, h: ch, gap } = boardCellPx(board, rows);
+      if (cw <= 0 || ch <= 0) return;
       e.preventDefault();
-      e.stopPropagation();
-      const metrics = getBoardMetrics();
-      const startSpan = w.span || 1;
-      const startRow = w.rowSpan || 1;
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const startWidthPx = spanWidthPx(startSpan, metrics);
-      // Baseline single-row height: the card's own height split across its rows.
-      const startRowPx = card.getBoundingClientRect().height / startRow;
-      card.classList.add('resizing');
-      liveSpan = startSpan;
-      liveRow = startRow;
-
+      const startCells = DB.normalizeCells((STATE.widgets && STATE.widgets[w.id]) || w);
+      const startX = e.clientX, startY = e.clientY;
+      let candidate = startCells, valid = true, moved = false, lastValid = startCells;
+      try { header.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+      card.classList.add('drag-moving');
+      document.body.classList.add('dragging-widget');
       const onMove = (ev) => {
-        if (axes.x) {
-          const deltaX = ev.clientX - startX;
-          const candidateWidth = startWidthPx + deltaX;
-          let span = Math.round((candidateWidth + metrics.gap) / (metrics.colWidth + metrics.gap));
-          span = Math.max(1, Math.min(6, metrics.cols, span));
-          if (span !== liveSpan) { liveSpan = span; applyLiveSize(); }
-        }
-        if (axes.y) {
-          const deltaY = ev.clientY - startY;
-          const cardHeight = rowSpanPx(startRow, startRowPx, metrics.gap) + deltaY;
-          let row = Math.round((cardHeight + metrics.gap) / (startRowPx + metrics.gap));
-          row = Math.max(1, Math.min(Math.max(4, metrics.cols), row));
-          if (row !== liveRow) { liveRow = row; applyLiveSize(); }
-        }
+        const dcx = Math.round((ev.clientX - startX) / (cw + gap));
+        const dcy = Math.round((ev.clientY - startY) / (ch + gap));
+        const bb = cellsBBoxOf(startCells);
+        const clx = Math.max(-bb.minX, Math.min(DB.BOARD_COLS - 1 - bb.maxX, dcx));
+        // Cap at the current row count — moving into a new row would
+        // re-divide the whole board and squish every other widget.
+        const cly = Math.max(-bb.minY, Math.min((rows - 1) - bb.maxY, dcy));
+        candidate = (clx === 0 && cly === 0) ? startCells : startCells.map(([x, y]) => [x + clx, y + cly]);
+        moved = candidate !== startCells;
+        valid = !cellsOverlapOthers(candidate, w.id);
+        if (valid) { lastValid = candidate; applyCellLayout(card, candidate, rows); }
+        card.classList.toggle('drop-invalid', !valid);
       };
       const onUp = async () => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-        card.classList.remove('resizing');
-        liveSpan = liveSpan !== undefined ? liveSpan : startSpan;
-        liveRow = liveRow !== undefined ? liveRow : startRow;
-        applyLiveSize();
-        const patch = {};
-        if (liveSpan !== startSpan) patch.span = liveSpan;
-        if (liveRow !== startRow) patch.rowSpan = liveRow;
-        if (Object.keys(patch).length) { await DB.updateWidget(w.id, patch); await reload(); }
+        header.removeEventListener('pointermove', onMove);
+        header.removeEventListener('pointerup', onUp);
+        card.classList.remove('drag-moving', 'drop-invalid');
+        document.body.classList.remove('dragging-widget');
+        if (!moved) return;
+        const settled = valid ? candidate : lastValid;
+        if (JSON.stringify(settled) !== JSON.stringify(startCells)) { await DB.setWidgetCells(w.id, settled); await reload(); }
+        else applyCellLayout(card, startCells, rows);
       };
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup', onUp);
-    }
+      header.addEventListener('pointermove', onMove);
+      header.addEventListener('pointerup', onUp);
+    });
+  }
 
-    handleR.addEventListener('mousedown', (e) => startResize(e, { x: true, y: false }));
-    handleB.addEventListener('mousedown', (e) => startResize(e, { x: false, y: true }));
-    handleC.addEventListener('mousedown', (e) => startResize(e, { x: true, y: true }));
+  /* Eight resize handles (4 sides + 4 corners), pointer-driven, snapped
+     to cells. Growing an edge extends the rectangle; shrinking
+     crops it. Drops that overlap another widget are refused. */
+  function wireWidgetResizeHandles(layer, wid) {
+    const cardEl = () => document.querySelector(`#board > .widget[data-widget-id="${CSS.escape(wid)}"]`);
+    layer.querySelectorAll('.widget-resize-handle').forEach(handle => {
+      const dir = handle.dataset.dir;
+      // Right-clicks landing on a handle still open the widget menu.
+      handle.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const card = cardEl();
+        const hd = card && card.querySelector(':scope > .widget-header');
+        if (hd) hd.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }));
+      });
+      handle.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const board = $('#board');
+        const w = STATE.widgets && STATE.widgets[wid];
+        const card = cardEl();
+        if (!board || !w || !card) return;
+        const rows = boardRows();
+        const { w: cw, h: ch, gap } = boardCellPx(board, rows);
+        if (cw <= 0 || ch <= 0) return;
+        const startCells = DB.normalizeCells(w);
+        const startX = e.clientX, startY = e.clientY;
+        let candidate = startCells, valid = true, lastValid = startCells;
+        try { handle.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+        card.classList.add('resizing');
+        document.body.classList.add('dragging-widget');
+        const onMove = (ev) => {
+          const dcx = Math.round((ev.clientX - startX) / (cw + gap));
+          const dcy = Math.round((ev.clientY - startY) / (ch + gap));
+          if (dcx === 0 && dcy === 0) { candidate = startCells; valid = true; }
+          else {
+            candidate = applyEdgeResize(startCells, dir, dcx, dcy);
+            // Cap at the current row count: growing into a brand-new row
+            // would re-divide the whole board and squish every other widget.
+            const trimmed = candidate.filter(([, y]) => y < rows);
+            if (trimmed.length) candidate = largestComponentOf(trimmed);
+            valid = cellsInBounds(candidate) && !cellsOverlapOthers(candidate, w.id);
+          }
+          if (valid) { lastValid = candidate; applyCellLayout(card, candidate, rows); }
+          card.classList.toggle('drop-invalid', !valid);
+        };
+        const onUp = async () => {
+          handle.removeEventListener('pointermove', onMove);
+          handle.removeEventListener('pointerup', onUp);
+          card.classList.remove('resizing', 'drop-invalid');
+          document.body.classList.remove('dragging-widget');
+          const settled = valid ? candidate : lastValid;
+          const cellKey = (cs) => cs.map(([x, y]) => x + ',' + y).sort().join(';');
+          if (cellKey(settled) === cellKey(startCells)) { applyCellLayout(card, startCells, rows); return; }
+          await DB.setWidgetCells(w.id, settled); await reload();
+        };
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', onUp);
+      });
+    });
   }
 
   /* ---- Hover flyouts -------------------------------------------------------------------------
@@ -563,62 +799,42 @@
     });
   }
 
-  /* ---- Size ---------------------------------------------------------------------------------------
-     "Size ›" opens a square grid (as many columns and rows as the Board width setting): hover
-     highlights from the top-left corner to the cell under the pointer, like the table picker in
-     Excel or Word, and one click sets width and height together. Only offered in the Grid view —
-     Canvas resizes freely. */
-  function sizePickerDims() {
-    return Math.max(3, Math.min(6, (DB.settingsOf(STATE).dashboard && DB.settingsOf(STATE).dashboard.columns) || 4));
-  }
-  const widgetSizeOf = (w) => {
-    const n = sizePickerDims();
-    return { c: Math.min(n, Math.max(1, w.span || 1)), r: Math.min(n, Math.max(1, w.rowSpan || 1)) };
-  };
+/* ---- Size ----------------------------------------------------------------------------------
+   "Size ›" applies a rectangle footprint anchored at the widget's
+   current top-left cell. Edge/corner drags resize freely. */
+  const SIZE_PRESETS = [
+    { id: '1x1', label: '1 × 1', cells: [[0, 0]] },
+    { id: '2x1', label: '2 × 1', cells: [[0, 0], [1, 0]] },
+    { id: '1x2', label: '1 × 2', cells: [[0, 0], [0, 1]] },
+    { id: '2x2', label: '2 × 2', cells: [[0, 0], [1, 0], [0, 1], [1, 1]] },
+    { id: '3x2', label: '3 × 2', cells: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]] },
+    { id: '2x3', label: '2 × 3', cells: [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2], [1, 2]] },
+    { id: '3x3', label: '3 × 3', cells: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]] }
+  ];
   function sizeMenuItemsHtml(w) {
-    const cur = widgetSizeOf(w);
-    return flyoutRowHtml('size', ICONS.maximize, 'Size', `${cur.c} × ${cur.r}`);
+    const bb = cellsBBoxOf(DB.normalizeCells(w));
+    return flyoutRowHtml('size', ICONS.maximize, 'Size', `${bb.w} × ${bb.h}`);
   }
   function wireSizeMenuItems(menu, w, close) {
     const row = menu.querySelector('[data-sub=size]');
     if (!row) return;
     menu.__closeAll = close;
     attachFlyout(menu, row, (fly, closeAll) => {
-      const n = sizePickerDims(), cur = widgetSizeOf(w);
-      let cells = '';
-      for (let r = 1; r <= n; r++) for (let c = 1; c <= n; c++) {
-        cells += `<button type="button" data-c="${c}" data-r="${r}" class="${c <= cur.c && r <= cur.r ? 'cur' : ''}" tabindex="${c === cur.c && r === cur.r ? 0 : -1}" aria-label="${c} wide, ${r} high"></button>`;
-      }
-      fly.innerHTML = `<div class="ws-item-label size-label">Size<span class="size-readout" data-size-readout>${cur.c} × ${cur.r}</span></div>
-        <div class="size-grid" role="group" aria-label="Widget size, columns by rows" style="--n:${n}">${cells}</div>`;
-      const grid = fly.querySelector('.size-grid'), readout = fly.querySelector('[data-size-readout]');
-      const btns = Array.from(grid.querySelectorAll('button'));
-      const show = (hc, hr) => {
-        btns.forEach(b => b.classList.toggle('hot', hc > 0 && +b.dataset.c <= hc && +b.dataset.r <= hr));
-        readout.textContent = hc > 0 ? `${hc} × ${hr}` : `${cur.c} × ${cur.r}`;
-      };
-      grid.addEventListener('mouseover', (e) => { const b = e.target.closest('button'); if (b) show(+b.dataset.c, +b.dataset.r); });
-      grid.addEventListener('mouseleave', () => { if (!grid.contains(document.activeElement)) show(0, 0); });
-      grid.addEventListener('focusin', (e) => { const b = e.target.closest('button'); if (b) show(+b.dataset.c, +b.dataset.r); });
-      grid.addEventListener('focusout', (e) => { if (!grid.contains(e.relatedTarget)) show(0, 0); });
-      grid.addEventListener('keydown', (e) => {
-        const b = e.target.closest('button');
-        const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-        if (!b || !d) return;
-        const c = +b.dataset.c + d[0], r = +b.dataset.r + d[1];
-        if (c < 1) return;                                      // ← from the first column: the flyout's own handler closes it
-        e.preventDefault(); e.stopPropagation();
-        const next = btns.find(x => +x.dataset.c === Math.min(n, c) && +x.dataset.r === Math.max(1, Math.min(n, r)));
-        btns.forEach(x => { x.tabIndex = x === next ? 0 : -1; });
-        next.focus();
-      });
-      grid.addEventListener('click', async (e) => {
-        const b = e.target.closest('button');
-        if (!b) return;
-        e.stopPropagation();
-        closeAll();
-        await DB.updateWidget(w.id, { span: +b.dataset.c, rowSpan: +b.dataset.r });
-        await reload();
+      fly.innerHTML = '<div class="ws-item-label">Size</div>' + SIZE_PRESETS.map(s =>
+        `<div class="ws-item" data-size="${s.id}"><span class="mi-ic">${ICONS.grid}</span>${escapeHtml(s.label)}</div>`
+      ).join('');
+      fly.querySelectorAll('[data-size]').forEach(item => {
+        item.onclick = async (e) => {
+          e.stopPropagation();
+          const preset = SIZE_PRESETS.find(s => s.id === item.dataset.size);
+          closeAll();
+          const fresh = (STATE.widgets && STATE.widgets[w.id]) || w;
+          const bb = cellsBBoxOf(DB.normalizeCells(fresh));
+          const candidate = preset.cells.map(([x, y]) => [x + bb.minX, y + bb.minY]);
+          if (!cellsInBounds(candidate) || cellsOverlapOthers(candidate, w.id)) { toast('No room for that size there — move the widget or free up space first'); return; }
+          await DB.setWidgetCells(w.id, candidate);
+          await reload();
+        };
       });
     });
   }
@@ -711,31 +927,6 @@
       }, close);
   }
 
-  function wireWidgetReorderDropZone(card, w) {
-    card.addEventListener('dragover', (e) => {
-      if (e.dataTransfer.types.includes('application/x-tdb-widget')) {
-        e.preventDefault();
-        card.classList.add('drag-over');
-      }
-    });
-    card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
-    card.addEventListener('drop', async (e) => {
-      card.classList.remove('drag-over');
-      const draggedId = e.dataTransfer.getData('application/x-tdb-widget');
-      if (!draggedId || draggedId === w.id) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const ordered = widgetsForActiveWS().map(x => x.id);
-      const from = ordered.indexOf(draggedId);
-      const to = ordered.indexOf(w.id);
-      if (from < 0 || to < 0) return;
-      ordered.splice(from, 1);
-      ordered.splice(to, 0, draggedId);
-      await DB.reorderWidgets(ordered);
-      await reload();
-    });
-  }
-
   function renderCollectionWidget(w) {
     const col = STATE.collections[w.collectionId];
     if (!col) return el('div');
@@ -746,7 +937,7 @@
       <span class="widget-title" title="${escapeHtml(col.name)}">${escapeHtml(col.name)}</span>
       ${col.pinned ? `<span class="collection-pin-ic">${ICONS.pin}</span>` : ''}
       <button class="widget-add-btn" data-act="add" title="Add a bookmark">${ICONS.plus}</button>`;
-    const { card, header } = widgetShell(w, ICONS.layers, titleHtml);
+    const { card, header, content } = widgetShell(w, ICONS.layers, titleHtml);
     card.classList.toggle('pinned', !!col.pinned);
     header.querySelector('[data-act=add]').onclick = (e) => { e.stopPropagation(); openBookmarkModal(null, col.id); };
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openCollectionMenu(col, e.currentTarget.getBoundingClientRect()); };
@@ -761,8 +952,9 @@
     const listWrap = el('div', 'bookmarks-list' + (viewMode === 'grid' && bms.length ? ' view-grid' : '') + (!bms.length ? ' is-empty' : ''));
     if (!bms.length) listWrap.appendChild(el('div', 'empty-collection-hint', 'Drop tabs here, or add a bookmark'));
     bms.forEach(bm => listWrap.appendChild(renderBookmark(bm, viewMode, w.tintColor, col, listWrap)));
+
     body.appendChild(listWrap);
-    card.appendChild(body);
+    content.appendChild(body);
 
     wireCollectionDropZone(card, col, listWrap);
     return card;
@@ -780,11 +972,11 @@
     const listEl = el('div', 'bookmarks-list is-empty');
     listEl.appendChild(el('div', 'empty-collection-hint', 'Loading…'));
     const titleHtml = `<span class="widget-title">${escapeHtml(opts.title || '')}</span>`;
-    const { card, header } = widgetShell(w, opts.icon || ICONS.grid, titleHtml);
+    const { card, header, content } = widgetShell(w, opts.icon || ICONS.grid, titleHtml);
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
     const body = el('div', 'widget-body');
     body.appendChild(listEl);
-    card.appendChild(body);
+    content.appendChild(body);
     opts.fetch((items) => {
       items = (items || []).slice(0, shownCount);
       listEl.innerHTML = '';
@@ -807,7 +999,7 @@
 
   function renderNotesWidget(w) {
     const titleHtml = `<span class="widget-title">Notes</span>`;
-    const { card, header } = widgetShell(w, ICONS.notes, titleHtml);
+    const { card, header, content } = widgetShell(w, ICONS.notes, titleHtml);
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
     const body = el('div', 'widget-body notes-body');
     const ta = el('textarea', 'notes-textarea');
@@ -819,13 +1011,13 @@
       debounce = setTimeout(async () => { await DB.updateWidget(w.id, { text: ta.value }); STATE = await DB.getState(); }, 400);
     });
     body.appendChild(ta);
-    card.appendChild(body);
+    content.appendChild(body);
     return card;
   }
 
   function renderTodoWidget(w) {
     const titleHtml = `<span class="widget-title">To-Do</span>`;
-    const { card, header } = widgetShell(w, ICONS.checkSquare, titleHtml);
+    const { card, header, content } = widgetShell(w, ICONS.checkSquare, titleHtml);
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
     const body = el('div', 'widget-body todo-body');
     const items = w.items || [];
@@ -866,7 +1058,7 @@
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     addRow.appendChild(input); addRow.appendChild(addBtn);
     body.appendChild(addRow);
-    card.appendChild(body);
+    content.appendChild(body);
     return card;
   }
 
@@ -882,11 +1074,11 @@
 
   function renderClockWidget(w) {
     const titleHtml = `<span class="widget-title">Clock</span>`;
-    const { card, header } = widgetShell(w, ICONS.clock, titleHtml);
+    const { card, header, content } = widgetShell(w, ICONS.clock, titleHtml);
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
     const body = el('div', 'widget-body clock-body');
     body.innerHTML = `<div class="clock-time" data-clock-time></div><div class="clock-date" data-clock-date></div><div class="clock-tz" data-clock-tz></div>`;
-    card.appendChild(body);
+    content.appendChild(body);
     updateClockNode(card, w.format || '24', w.timezone || '');
     return card;
   }
@@ -980,7 +1172,7 @@
      Most visited widget. ---- */
   function renderDownloadsWidget(w) {
     const titleHtml = `<span class="widget-title">Downloads</span>`;
-    const { card, header } = widgetShell(w, ICONS.download, titleHtml);
+    const { card, header, content } = widgetShell(w, ICONS.download, titleHtml);
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
     const body = el('div', 'widget-body bs-body');
     const list = el('div', 'bs-list');
@@ -1004,7 +1196,7 @@
       });
     };
     sendMsg('GET_DOWNLOADS', { count: w.count || 8 }).then(fill, () => fill({ downloads: [] }));
-    card.appendChild(body);
+    content.appendChild(body);
     return card;
   }
 
@@ -1022,13 +1214,13 @@
     const viewMode = DB.settingsOf(STATE).viewMode || 'grid';
     const isTile = viewMode === 'grid';
     const titleHtml = `<span class="widget-title">History</span>`;
-    const { card, header } = widgetShell(w, ICONS.rotateCcwClock, titleHtml);
+    const { card, header, content } = widgetShell(w, ICONS.rotateCcwClock, titleHtml);
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openGenericWidgetMenu(w, e.currentTarget); };
     const body = el('div', 'widget-body');
     const listWrap = el('div', 'bookmarks-list is-empty');
     listWrap.appendChild(el('div', 'empty-collection-hint', 'Loading…'));
     body.appendChild(listWrap);
-    card.appendChild(body);
+    content.appendChild(body);
     const fill = (raw) => {
       const items = (raw || []).slice(0, count);
       listWrap.classList.toggle('view-grid', viewMode === 'grid' && items.length > 0);

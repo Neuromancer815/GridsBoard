@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-/* Build the extension for one or both browsers into dist/<target>.
+/* Build the Firefox (MV2) extension into dist/firefox.
  *
- *   node scripts/build.js            # both
- *   node scripts/build.js chrome     # Chrome / Chromium (MV3)
- *   node scripts/build.js firefox    # Firefox (MV2)
+ *   node scripts/build.js            # Firefox (MV2) -> dist/firefox
+ *   node scripts/build.js firefox    # same
  *
- * Mirrors what the justfile used to do with cp/rm, but is portable, never ships anything it
- * shouldn't, and fails the build when a file the pages or the manifest point at is missing.
+ * Portable, never ships anything it shouldn't, and fails the build when a
+ * file the pages or the manifest point at is missing.
  */
 const fs = require('fs');
 const path = require('path');
@@ -16,8 +15,7 @@ const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 
 const TARGETS = {
-  chrome: { manifest: 'manifest.chrome.json', drop: ['manifest.firefox.json', 'manifest.chrome.json', 'background/background.html'] },
-  firefox: { manifest: 'manifest.firefox.json', drop: ['manifest.firefox.json', 'manifest.chrome.json'] }
+  firefox: { manifest: 'manifest.json', drop: [] }
 };
 
 function build(name) {
@@ -51,7 +49,7 @@ function verify(out) {
   const action = manifest.action || manifest.browser_action;
   if (action) { if (action.default_popup) refs.push(action.default_popup); Object.values(action.default_icon || {}).forEach(p => refs.push(p)); }
   const bg = manifest.background || {};
-  [bg.service_worker, bg.page, ...(bg.scripts || [])].filter(Boolean).forEach(p => refs.push(p));
+  [bg.page, ...(bg.scripts || [])].filter(Boolean).forEach(p => refs.push(p));
   Object.values(manifest.chrome_url_overrides || {}).forEach(p => refs.push(p));
   if (manifest.chrome_settings_overrides && manifest.chrome_settings_overrides.homepage) refs.push(manifest.chrome_settings_overrides.homepage);
   refs.forEach(r => need(r, 'manifest.json'));

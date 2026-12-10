@@ -21,7 +21,6 @@ STUB = """
     tabs: { query: cbify(()=>[]), onCreated: evt(), onRemoved: evt(), onUpdated: evt(), onActivated: evt(), onMoved: evt(), onAttached: evt(), onDetached: evt(), onReplaced: evt(), create: cbify(noop), update: cbify(noop), getCurrent: cbify(()=>null) },
     windows: { getAll: cbify(()=>[]), getCurrent: cbify(()=>({id:1})), onFocusChanged: evt() },
     tabGroups: { query: cbify(()=>[]), onCreated: evt(), onUpdated: evt(), onRemoved: evt() },
-    sessions: { getRecentlyClosed: cbify(()=>[]), onChanged: evt() },
     bookmarks: { getTree: cbify(()=>[]), onCreated: evt(), onRemoved: evt(), onChanged: evt(), onMoved: evt() },
     history: { search: cbify(()=>[]) }, topSites: { get: cbify(()=>[]) },
     commands: { getAll: cbify(()=>[]) }, alarms: { create: noop, onAlarm: evt() }, action: {}, i18n: { getMessage: ()=>'' },
