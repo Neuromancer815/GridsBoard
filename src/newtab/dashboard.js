@@ -756,6 +756,11 @@
     if (btn) {
       btn.classList.toggle('active', editMode);
       btn.setAttribute('aria-pressed', String(editMode));
+      btn.title = editMode ? 'Save board layout' : 'Edit board layout';
+      const iconEl = btn.querySelector('.btn-ic-sm');
+      if (iconEl) iconEl.innerHTML = editMode ? ICONS.save : ICONS.edit;
+      const labelEl = btn.querySelector('.btn-label');
+      if (labelEl) labelEl.textContent = editMode ? ' Save' : ' Edit';
     }
   }
   async function toggleViewMode() {
