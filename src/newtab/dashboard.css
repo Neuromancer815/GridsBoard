@@ -454,14 +454,14 @@ body.editing .widget-resize-handle { pointer-events: auto; }
 .widget-header { display: flex; align-items: center; gap: 9px; padding: var(--pad) 14px; border-bottom: var(--border-w) solid var(--border-color); cursor: default; }
 .widget-header.dragging { opacity: .5; }
 body.editing .widget-header { cursor: grab; }
-.widget-type-ic { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 15px; height: 15px; color: var(--sub-color); }
-.widget-title { font-weight: 800; font-size: 15px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: none; color: var(--text-color); font-family: inherit; padding: 0; }
+.widget-type-ic { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 15px; height: 15px; color: var(--collection-accent, var(--sub-color)); }
+.widget-title { font-weight: 800; font-size: 15px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: none; color: var(--collection-accent, var(--text-color)); font-family: inherit; padding: 0; }
 .collection-pin-ic { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--main-color); flex-shrink: 0; }
 
 #edit-btn.active { outline: 2px solid var(--main-color); outline-offset: -2px; }
 .widget-menu-btn { background: none; border: none; color: var(--sub-color); padding: 4px; border-radius: var(--r-xs); width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .widget-menu-btn svg { width: 17px; height: 17px; }
-.widget-menu-btn:hover { background: var(--bg-color); color: var(--text-color); }
+.widget-menu-btn:hover { background: var(--tile-hover-bg, color-mix(in srgb, var(--sub-color) 14%, transparent)); color: var(--text-color); }
 
 .widget-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
 
@@ -684,7 +684,13 @@ html.density-compact .bm-drop-indicator.horizontal::after { left: 6px; right: 6p
    instead of a persistent full-width row eating into every collection. */
 .widget-add-btn { background: none; border: none; color: var(--sub-color); padding: 4px; border-radius: var(--r-xs); width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .widget-add-btn svg { width: 16px; height: 16px; }
-.widget-add-btn:hover { background: var(--bg-color); color: var(--main-color); }
+.widget-add-btn:hover { background: var(--tile-hover-bg, color-mix(in srgb, var(--sub-color) 14%, transparent)); color: var(--main-color); }
+.widget-type-ic svg, .widget-type-ic img { width: 100%; height: 100%; object-fit: contain; }
+.collection-icon-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.collection-icon-preset { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 8px; border: var(--border-w) solid var(--border-color); border-radius: var(--r-ctrl); background: var(--bg-color); color: var(--sub-color); cursor: pointer; }
+.collection-icon-preset:hover { color: var(--text-color); border-color: var(--main-color); }
+.collection-icon-preset.selected { color: var(--main-color); border-color: var(--main-color); background: var(--sub-alt-color); }
+.collection-icon-preset svg { width: 18px; height: 18px; }
 
 /* A widget's header actions stay out of the way until you go looking for them.
    The buttons keep their space (opacity, not display), so the title never shifts;

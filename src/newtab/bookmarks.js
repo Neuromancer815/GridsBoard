@@ -456,12 +456,13 @@
       <div class="ws-item" data-act="copymd"><span class="mi-ic">${ICONS.clipboard}</span>Copy as Markdown list</div>
       <hr>
       <div class="ws-item" data-act="edit"><span class="mi-ic">${ICONS.edit}</span>Rename</div>
+      <div class="ws-item" data-act="colicon"><span class="mi-ic">${ICONS.image}</span>Collection icon…</div>
       ${w ? tintMenuItemHtml() : ''}
       ${col.syncSource ? `<div class="ws-item" data-act="sync"><span class="mi-ic">${ICONS.refresh}</span>Sync from browser now</div>` : ''}
       <hr>
       ${sortMenuItemsHtml(col)}
       ${viewMenuItemsHtml(col)}
-      <div class="ws-item" data-act="icononly"><span class="mi-ic">${col.iconOnly ? ICONS.check : ''}</span>Icons only</div>
+      <div class="ws-item" data-act="icononly"><span class="mi-ic">${ICONS.image}</span>Icons only</div>
       ${gridMenuItemsHtml(col)}
       ${w ? sizeMenuItemsHtml(w) : ''}
       <hr>
@@ -484,6 +485,7 @@
     menu.querySelector('[data-act=tmdb-all]').onclick = () => { close(); matchCollectionTmdb(col); };
     menu.querySelector('[data-act=steam-all]').onclick = () => { close(); matchCollectionSteam(col); };
     menu.querySelector('[data-act=edit]').onclick = () => { close(); openRenameCollectionModal(col); };
+    menu.querySelector('[data-act=colicon]').onclick = () => { close(); openCollectionIconModal(col); };
     menu.querySelector('[data-act=select]').onclick = () => { close(); selectMode = true; renderBoard(); };
     const syncItem = menu.querySelector('[data-act=sync]');
     if (syncItem) syncItem.onclick = async () => {
@@ -597,12 +599,110 @@
     });
   }
 
+  /* Collection-icon picker: preset grid + custom SVG upload/paste.
+     Shared by the standalone "Collection icon…" modal and the
+     New collection modal. wireCollectionIconPicker returns a getter for
+     the current choice: { iconName, customIcon } or { error }. */
+  function collectionIconPickerHtml(existing) {
+    const presets = collectionIconPresets();
+    const sel = existing && ICONS[existing.iconName] ? existing.iconName : 'layers';
+    return `
+      <div class="field"><label>Collection icon</label>
+        <div class="custom-icon-row">
+          <div class="custom-icon-preview" id="ci-preview" title="Preview"></div>
+          <div class="custom-icon-actions">
+            <button type="button" id="ci-upload" class="mini-btn">Upload .svg…</button>
+            <button type="button" id="ci-default" class="mini-btn">Default</button>
+            <input type="file" id="ci-file" accept=".svg,image/svg+xml" hidden>
+          </div>
+        </div>
+        <div class="collection-icon-presets" id="ci-presets" role="radiogroup" aria-label="Preset collection icons">
+          ${presets.map(n => `<button type="button" class="collection-icon-preset${n === sel ? ' selected' : ''}" data-preset="${escapeHtml(n)}" role="radio" aria-checked="${n === sel}" title="${escapeHtml(n)}" aria-label="${escapeHtml(n)}">${ICONS[n]}</button>`).join('')}
+        </div>
+        <textarea id="ci-custom" rows="3" spellcheck="false" placeholder="<svg xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 24 24&quot;>…</svg>">${existing ? escapeHtml(existing.customIcon || '') : ''}</textarea>
+        <div class="hint-text">Pick a preset, or upload/paste a custom SVG (max 128 KB) — a custom SVG wins over the preset, and its colours are automatically overwritten with this collection’s colour. “Default” resets to the layers icon.</div>
+      </div>`;
+  }
+  function wireCollectionIconPicker(existing, baseColorFn) {
+    // Preview paints a pasted/uploaded SVG in the collection's vibrant
+    // accent so copied Lucide colours are visibly overwritten; the getter
+    // still returns the raw parsed SVG and callers recolour it on save with
+    // the final accent (vibrant widget tint, else white for no-tint).
+    const previewAccent = () => {
+      if (!baseColorFn || !CU) return null;
+      const base = baseColorFn() || '';
+      return base ? CU.vibrant(base) : '#ffffff';
+    };
+    let selectedPreset = existing && ICONS[existing.iconName] ? existing.iconName : 'layers';
+    const ta = $('#ci-custom');
+    const paintPresets = () => {
+      $$('#ci-presets .collection-icon-preset').forEach(b => {
+        const on = b.dataset.preset === selectedPreset && !ta.value.trim();
+        b.classList.toggle('selected', on);
+        b.setAttribute('aria-checked', String(on));
+      });
+    };
+    const updatePreview = () => {
+      const pv = $('#ci-preview');
+      const parsed = parseCustomIconInput(ta.value);
+      if (!ta.value.trim()) pv.innerHTML = ICONS[selectedPreset] || ICONS.layers;
+      else if (parsed.error) pv.innerHTML = '<span class="custom-icon-invalid">Invalid SVG</span>';
+      else { const acc = previewAccent(); pv.innerHTML = `<img src="${escapeHtml('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(acc ? CU.recolorSvg(parsed.value, acc) : parsed.value))}" alt="">`; }
+      paintPresets();
+    };
+    ta.addEventListener('input', updatePreview);
+    $$('#ci-presets .collection-icon-preset').forEach(b => {
+      b.onclick = () => { selectedPreset = b.dataset.preset; ta.value = ''; updatePreview(); };
+    });
+    $('#ci-upload').onclick = () => $('#ci-file').click();
+    $('#ci-file').addEventListener('change', async () => {
+      const file = $('#ci-file').files && $('#ci-file').files[0];
+      if (!file) return;
+      if (file.size > 131072) { toast('SVG file is too large (max 128 KB)'); return; }
+      try { ta.value = await file.text(); updatePreview(); }
+      catch (e) { toast('Could not read that file'); }
+    });
+    $('#ci-default').onclick = () => { selectedPreset = 'layers'; ta.value = ''; updatePreview(); };
+    updatePreview();
+    return () => {
+      const parsed = parseCustomIconInput(ta.value);
+      if (parsed.error) return { error: parsed.error };
+      if (parsed.value) return { iconName: null, customIcon: parsed.value };
+      return { iconName: selectedPreset === 'layers' ? null : selectedPreset, customIcon: null };
+    };
+  }
+  function openCollectionIconModal(col) {
+    const body = `
+      <h2>Collection icon</h2>
+      <p class="modal-subtitle">Icon shown in the header of “${escapeHtml(col.name)}”.</p>
+      ${collectionIconPickerHtml(col)}
+      <div class="modal-actions">
+        <button id="ci-cancel" class="mini-btn">Cancel</button>
+        <button id="ci-save" class="primary-btn">Save</button>
+      </div>`;
+    openModal(body, () => {
+      const baseColor = () => { const bw = widgetForCollection(col.id); return (bw && bw.tintColor) || ''; };
+      const getChoice = wireCollectionIconPicker(col, baseColor);
+      $('#ci-cancel').onclick = closeModal;
+      $('#ci-save').onclick = async () => {
+        const choice = getChoice();
+        if (choice.error) { toast(choice.error); return; }
+        const base = baseColor();
+        const accent = CU ? (base ? CU.vibrant(base) : '#ffffff') : null;
+        const customIcon = choice.customIcon && accent ? CU.recolorSvg(choice.customIcon, accent) : choice.customIcon;
+        await DB.updateCollection(col.id, { iconName: choice.iconName, customIcon });
+        await reload(); closeModal();
+      };
+    });
+  }
+
   function openCollectionModal(existing, opts) {
     const existingWidget = existing ? widgetForCollection(existing.id) : null;
     const body = `
       <h2>${existing ? 'Rename / recolor' : 'New collection'}</h2>
       <div class="field"><label>Name</label><input type="text" id="mc-name" value="${existing ? escapeHtml(existing.name) : ''}"></div>
       <div class="field"><label>Color</label><div class="color-picker" id="mc-colors"></div></div>
+      ${collectionIconPickerHtml(existing)}
       <div class="modal-actions">
         <button id="mc-cancel" class="mini-btn">Cancel</button>
         <button id="mc-save" class="primary-btn">Save</button>
@@ -612,17 +712,28 @@
       // color picker here controls the widget's real, visible background
       // tint, not the old unused collection.color field.
       renderColorPicker('#mc-colors', existingWidget ? existingWidget.tintColor : null, true);
+      const getIconChoice = wireCollectionIconPicker(existing, () => {
+        const sw = $('#mc-colors .selected');
+        return (sw && sw.dataset.color) || (existingWidget && existingWidget.tintColor) || '';
+      });
       $('#mc-cancel').onclick = closeModal;
       $('#mc-name').focus();
       $('#mc-save').onclick = async () => {
+        const iconChoice = getIconChoice();
+        if (iconChoice.error) { toast(iconChoice.error); return; }
         const name = $('#mc-name').value.trim() || 'Untitled';
         const swatch = $('#mc-colors .selected');
         const tintColor = swatch && swatch.dataset.color ? swatch.dataset.color : null;
+        const paintedCustom = (base) => {
+          const accent = CU ? (base ? CU.vibrant(base) : '#ffffff') : null;
+          return iconChoice.customIcon && accent ? CU.recolorSvg(iconChoice.customIcon, accent) : iconChoice.customIcon;
+        };
         if (existing) {
-          await DB.updateCollection(existing.id, { name });
+          await DB.updateCollection(existing.id, { name, iconName: iconChoice.iconName, customIcon: paintedCustom(tintColor) });
           if (existingWidget) await DB.updateWidget(existingWidget.id, { tintColor });
         } else {
           const col = await DB.createCollection(activeWorkspaceId(), name);
+          if (iconChoice.iconName || iconChoice.customIcon) await DB.updateCollection(col.id, { iconName: iconChoice.iconName, customIcon: paintedCustom(tintColor) });
           if (opts && opts.cells) {
             const fresh0 = await DB.getState();
             const w0 = Object.values(fresh0.widgets).find(x => x.type === 'collection' && x.collectionId === col.id);

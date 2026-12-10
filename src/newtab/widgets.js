@@ -189,7 +189,7 @@
       mix(w.tintColor); mix(w.tintColor && tintBaseColor());   // the card's own background, and the theme colour it is mixed into
       mix(JSON.stringify(DB.normalizeCells(w)));   // footprint: a moved/resized card must rebuild so its handlers see fresh cells
       mix(col.name); mix(col.color); mix(col.pinned); mix(col.sortMode);
-      mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource); mix(col.bookmarkCols || 0); mix(col.bookmarkRows || 0); mix(col.iconOnly ? 1 : 0);
+      mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource); mix(col.bookmarkCols || 0); mix(col.bookmarkRows || 0); mix(col.iconOnly ? 1 : 0); mix(col.iconName || ''); mix(col.customIcon || '');
       for (const b of bookmarksForCollection(col.id)) {
         mix(b.id); mix(b.title); mix(b.url); mix(b.order);
         mix(b.pinned); mix(b.tintColor); mix(b.visitTime || 0); mix(b.favicon);
@@ -339,6 +339,9 @@
     card.dataset.rowspan = String(w.rowSpan || 1);
     if (w.tintColor && CU) {
       card.style.setProperty('--widget-bg', CU.mix(tintBaseColor(), w.tintColor, 0.16));
+      // Header ⋯ / + hover uses this so it matches the bookmark-tile
+      // background exactly (tiles: color-mix(tint 14%, transparent)).
+      card.style.setProperty('--tile-hover-bg', `color-mix(in srgb, ${w.tintColor} 14%, transparent)`);
     }
     const content = el('div', 'widget-content');
     card.appendChild(content);
@@ -1056,6 +1059,29 @@
       }, close);
   }
 
+  /* Collection header icon: custom SVG (uploaded/pasted) wins, then the
+     chosen preset, then the default layers icon. */
+  function collectionIconPresets() {
+    return ['layers', 'folder', 'globe', 'link', 'star', 'heart', 'home', 'briefcase', 'archive', 'clock', 'notes', 'calendar', 'search', 'settings', 'palette', 'tag', 'pin', 'download', 'monitor', 'music', 'film', 'gamepad', 'code', 'mail', 'bookmark', 'image', 'grid', 'list', 'newspaper', 'camera', 'coffee', 'bookOpen', 'shoppingCart', 'wallet', 'graduationCap', 'plane', 'trophy', 'rss', 'zap', 'lightbulb', 'utensils']
+      .filter(n => ICONS[n]);
+  }
+  /* The collection's accent: its widget tint boosted to the brightest/
+     most vibrant variant, or plain white when it has no tint. Used for the
+     header icon (custom SVGs are recoloured to it at render, presets via
+     CSS currentColor) and the collection name text. */
+  function collectionAccentHex(col, w) {
+    const vibrant = w && w.tintColor && CU ? CU.vibrant(w.tintColor) : null;
+    return vibrant || '#ffffff';
+  }
+  function collectionIconHtml(col, accentHex) {
+    const svg = col && typeof col.customIcon === 'string' ? col.customIcon.trim() : '';
+    if (svg && /<svg[\s>]/i.test(svg)) {
+      const painted = accentHex && CU ? CU.recolorSvg(svg, accentHex) : svg;
+      return `<img class="collection-custom-icon" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(painted)}" alt="">`;
+    }
+    return ICONS[col && ICONS[col.iconName] ? col.iconName : 'layers'] || ICONS.layers;
+  }
+
   function renderCollectionWidget(w) {
     const col = STATE.collections[w.collectionId];
     if (!col) return el('div');
@@ -1065,7 +1091,9 @@
       <span class="widget-title" title="${escapeHtml(col.name)}">${escapeHtml(col.name)}</span>
       ${col.pinned ? `<span class="collection-pin-ic">${ICONS.pin}</span>` : ''}
       <button class="widget-add-btn" data-act="add" title="Add a bookmark">${ICONS.plus}</button>`;
-    const { card, header, content } = widgetShell(w, ICONS.layers, titleHtml);
+    const accentHex = collectionAccentHex(col, w);
+    const { card, header, content } = widgetShell(w, collectionIconHtml(col, accentHex), titleHtml);
+    if (accentHex) card.style.setProperty('--collection-accent', accentHex);
     card.classList.toggle('pinned', !!col.pinned);
     header.querySelector('[data-act=add]').onclick = (e) => { e.stopPropagation(); openBookmarkModal(null, col.id); };
     header.querySelector('[data-act=menu]').onclick = (e) => { e.stopPropagation(); openCollectionMenu(col, e.currentTarget.getBoundingClientRect()); };

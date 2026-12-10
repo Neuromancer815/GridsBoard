@@ -959,6 +959,7 @@ async function createCollection(workspaceId, name, color) {
       id, workspaceId,
       name: name || 'New Collection',
       color: color || DEFAULT_COLLECTION_COLORS[order % DEFAULT_COLLECTION_COLORS.length],
+      iconName: null, customIcon: null,
       order, pinned: false, description: '', sortMode: 'manual', viewMode: null, createdAt: now()
     };
     const wid = uid();
@@ -971,6 +972,8 @@ async function createCollection(workspaceId, name, color) {
 }
 
 async function updateCollection(id, patch) {
+  if (patch && 'customIcon' in patch) patch = Object.assign({}, patch, { customIcon: cleanCustomIcon(patch.customIcon) });
+  if (patch && 'iconName' in patch) patch = Object.assign({}, patch, { iconName: (typeof patch.iconName === 'string' && /^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(patch.iconName)) ? patch.iconName : null });
   return setState((d) => {
     if (d.collections[id]) Object.assign(d.collections[id], patch);
     return d.collections[id];
