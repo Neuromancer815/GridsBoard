@@ -7,8 +7,17 @@
     const ws = STATE.workspaces[activeWorkspaceId()];
     if (!ws) return;
     $('#workspace-name').textContent = ws.name;
+  }
 
-    const menu = $('#workspace-menu');
+  /* Same dynamic pattern as the board switcher: build the menu on click and
+     anchor it under the workspace button via showDropdown (rect.bottom + 4,
+     left-aligned to the button, clamped to the viewport). */
+  function openWorkspaceMenu(anchorBtn) {
+    const ws = STATE.workspaces[activeWorkspaceId()];
+    if (!ws) return;
+    const rect = anchorBtn.getBoundingClientRect();
+    const menu = el('div', 'dropdown-menu');
+    menu.id = 'workspace-menu';
     const workspaces = Object.values(STATE.workspaces).sort((a, b) => a.order - b.order);
     let html = workspaces.map(w => `
       <div class="ws-item board-switcher-item${w.id === ws.id ? ' active' : ''}" data-workspace="${w.id}">
@@ -18,18 +27,19 @@
       </div>`).join('');
     html += `<hr><button class="ws-add" data-act="new">+ New workspace</button>`;
     menu.innerHTML = html;
+    const close = showDropdown(menu, rect, 240);
 
     $$('[data-workspace]', menu).forEach(row => {
       row.addEventListener('click', async (e) => {
         if (e.target.closest('[data-rename]') || e.target.closest('[data-delete]')) return;
-        menu.classList.add('hidden');
+        close();
         await DB.setActiveWorkspace(row.dataset.workspace);
         await reload();
       });
     });
     $$('[data-rename]', menu).forEach(btn => {
       btn.onclick = async (e) => {
-        e.stopPropagation(); menu.classList.add('hidden');
+        e.stopPropagation(); close();
         const w = STATE.workspaces[btn.dataset.rename];
         const name = await uiPrompt('Workspace name', w ? w.name : '', { okLabel: 'Save', label: 'Name', placeholder: 'Workspace name' });
         if (name) { await DB.updateWorkspace(btn.dataset.rename, { name }); await reload(); }
@@ -37,7 +47,7 @@
     });
     $$('[data-delete]', menu).forEach(btn => {
       btn.onclick = async (e) => {
-        e.stopPropagation(); menu.classList.add('hidden');
+        e.stopPropagation(); close();
         const w = STATE.workspaces[btn.dataset.delete];
         if (await uiConfirm(`Delete workspace "${w ? w.name : ''}" and everything in it? This can't be undone.`, { title: 'Delete workspace', danger: true })) {
           await DB.deleteWorkspace(btn.dataset.delete);
@@ -45,7 +55,7 @@
         }
       };
     });
-    menu.querySelector('[data-act=new]').onclick = () => { menu.classList.add('hidden'); openWorkspaceModal(); };
+    menu.querySelector('[data-act=new]').onclick = () => { close(); openWorkspaceModal(); };
   }
 
   function openWorkspaceModal() {

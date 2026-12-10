@@ -291,12 +291,11 @@ html.density-compact.density-dense .topbar-left .primary-btn { height: 34px; pad
   border-radius: var(--r-chip); padding: 1px 4px; min-width: 14px; text-align: center;
 }
 
-/* Shared floating action-menu component. Used for the workspace switcher
-   (a static element toggled with .hidden) AND every dynamically-created
-   menu (collection actions, quick-add) that
-   JS positions with inline top/left from getBoundingClientRect(). Both
-   need position: fixed so inline pixel coordinates line up with the
-   viewport regardless of where in the DOM the menu gets appended. */
+/* Shared floating action-menu component. Used for every dynamically-created
+   menu (workspace/board switchers, collection actions, quick-add) that
+   JS positions with inline top/left from getBoundingClientRect(). Needs
+   position: fixed so inline pixel coordinates line up with the viewport
+   regardless of where in the DOM the menu gets appended. */
 .dropdown-menu {
   position: fixed; background: var(--bg-color); border: var(--border-w) solid var(--border-color);
   border-radius: var(--r-ctrl); box-shadow: var(--shadow); width: max-content; min-width: 200px; max-width: min(360px, 92vw); padding: 6px; z-index: 60;
@@ -304,7 +303,6 @@ html.density-compact.density-dense .topbar-left .primary-btn { height: 34px; pad
   animation: menu-in .12s ease-out;
 }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-#workspace-menu { top: 58px; left: 16px; }
 .dropdown-menu .ws-item {
   display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--r-item); font-size: 13px;
   cursor: pointer; line-height: 1.3; white-space: nowrap;
@@ -1217,9 +1215,6 @@ html.floating-bars .topbar .workspace-btn{ background: var(--bg-color); }
 
 html.floating-bars .topbar .icon-btn:hover,
 html.floating-bars .topbar .icon-btn.active { background: var(--bg-color); }
-/* The workspace menu is position: fixed under the bar. */
-html.floating-bars #workspace-menu { top: calc(58px + var(--float-gap)); left: calc(16px + var(--float-gap)); }
-
 html.floating-bars .app-body { gap: var(--float-gap); padding: var(--float-gap); }
 /* .app-body already supplies the floating gap around #main, so trim main's own
    padding by the same amount. Content then keeps the exact insets it has when

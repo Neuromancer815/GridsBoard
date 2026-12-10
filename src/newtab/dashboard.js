@@ -780,10 +780,7 @@
     $('#shortcuts-btn').onclick = openShortcuts;
     $('#shortcuts-close-x').onclick = closeShortcuts;
 
-    $('#workspace-btn').onclick = (e) => { e.stopPropagation(); $('#workspace-menu').classList.toggle('hidden'); };
-    document.addEventListener('click', (e) => {
-      if (!e.target.closest('#workspace-menu') && !e.target.closest('#workspace-btn')) $('#workspace-menu').classList.add('hidden');
-    });
+    $('#workspace-btn').onclick = (e) => openWorkspaceMenu(e.currentTarget);
 
     /* Safety net: an aborted drag (Esc), a drop on empty space, or a drop
        intercepted before dragleave fires can leave hover styling (the dashed
