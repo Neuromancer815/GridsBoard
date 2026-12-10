@@ -197,7 +197,7 @@
       mix(w.tintColor); mix(w.tintColor && tintBaseColor());   // the card's own background, and the theme colour it is mixed into
       mix(JSON.stringify(DB.normalizeCells(w)));   // footprint: a moved/resized card must rebuild so its handlers see fresh cells
       mix(col.name); mix(col.color); mix(col.pinned); mix(col.sortMode);
-      mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource);
+      mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource); mix(col.bookmarkCols || 0); mix(col.bookmarkRows || 0);
       const only = bmFilter.get(col.id);
       for (const b of bookmarksForCollection(col.id)) {
         if (only && !only.has(b.id)) continue;
@@ -517,6 +517,43 @@
     if (layer) { setCellVars(layer, cells, rows); syncLayerEdges(layer, cells, rows); }
   }
 
+  /* Tile grids fill the collection exactly: pick the column count that
+     makes cells as square as possible for the count, then stretch the
+     1fr tracks to fill both axes (last row may be short).
+     Runs each layout pass and on board resize (ResizeObserver). */
+  function layoutTileGrids() {
+    document.querySelectorAll('#board .bookmarks-list.view-grid').forEach(listWrap => {
+      const count = listWrap.children.length;
+      if (!count) return;
+      const W = listWrap.clientWidth, H = listWrap.clientHeight;
+      listWrap.style.gridTemplateColumns = '';
+      listWrap.style.gridTemplateRows = '';
+      if (W <= 0 || H <= 0) return;
+      const cs = getComputedStyle(listWrap);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const innerW = W - padX, innerH = H - padY;
+      if (innerW <= 0 || innerH <= 0) return;
+      // Per-collection fixed grid when the user set one (⋯ → Grid);
+      // otherwise the automatic fit. 0 means Auto for either dimension.
+      const cardEl = listWrap.closest('.widget');
+      const wRec = cardEl && STATE.widgets[cardEl.dataset.widgetId];
+      const col = wRec && wRec.collectionId ? STATE.collections[wRec.collectionId] : null;
+      const clampDim = (v) => { const n = Math.round(Number(v) || 0); return Math.max(0, Math.min(12, n)); };
+      const fixedCols = col ? clampDim(col.bookmarkCols) : 0;
+      const fixedRows = col ? clampDim(col.bookmarkRows) : 0;
+      let cols;
+      if (fixedCols > 0) cols = fixedCols;
+      else {
+        cols = Math.round(Math.sqrt(count * (innerW / innerH)));
+        cols = Math.max(1, Math.min(count, cols || 1));
+      }
+      const rows = fixedRows > 0 ? fixedRows : Math.ceil(count / cols);
+      listWrap.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+      listWrap.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+    });
+  }
+
   /* Position every card (and the ghost tile) from stored cells. Runs on
      each board pass; pure CSS handles window resizes between passes. */
   function layoutBoardCells() {
@@ -550,6 +587,7 @@
       ghost.style.visibility = placed ? '' : 'hidden';
     }
     syncHandleLayers(board, cellsById, rows);
+    layoutTileGrids();
   }
 
   /* Resize handles live on board-level layers positioned exactly over
@@ -914,6 +952,46 @@
     }, close);
   }
 
+  /* "Grid ›": fixed bookmark columns/rows for this collection (0 = Auto). */
+  function gridMenuItemsHtml(col) {
+    const dim = (v) => { const n = Math.round(Number(v) || 0); return n >= 1 && n <= 12 ? String(n) : 'Auto'; };
+    return flyoutRowHtml('grid', ICONS.grid, 'Grid bookmarks', `${dim(col.bookmarkCols)} × ${dim(col.bookmarkRows)}`);
+  }
+  function wireGridMenuItems(menu, col, close) {
+    const row = menu.querySelector('[data-sub=grid]');
+    if (!row) return;
+    menu.__closeAll = close;
+    attachFlyout(menu, row, (fly, closeAll) => {
+      const clampDim = (v) => Math.max(0, Math.min(12, Math.round(Number(v) || 0)));
+      let cols = clampDim(col.bookmarkCols), rows = clampDim(col.bookmarkRows);
+      const show = (v) => v === 0 ? 'Auto' : String(v);
+      fly.innerHTML = `<div class="ws-item-label">Bookmark grid</div>
+        <div class="ws-item" data-grid="cols"><span class="mi-ic">${ICONS.columns}</span>Columns
+          <span class="mi-right"><button type="button" class="mi-inline-btn" data-dec="cols">−</button><span data-val="cols">${show(cols)}</span><button type="button" class="mi-inline-btn" data-inc="cols">+</button></span></div>
+        <div class="ws-item" data-grid="rows"><span class="mi-ic">${ICONS.rows}</span>Rows
+          <span class="mi-right"><button type="button" class="mi-inline-btn" data-dec="rows">−</button><span data-val="rows">${show(rows)}</span><button type="button" class="mi-inline-btn" data-inc="rows">+</button></span></div>
+        <div class="ws-item" data-act="grid-auto"><span class="mi-ic">${ICONS.refresh}</span>Reset to Auto</div>`;
+      const paint = () => {
+        fly.querySelector('[data-val=cols]').textContent = show(cols);
+        fly.querySelector('[data-val=rows]').textContent = show(rows);
+      };
+      const save = async () => { await DB.updateCollection(col.id, { bookmarkCols: cols, bookmarkRows: rows }); };
+      fly.addEventListener('click', async (e) => {
+        const dec = e.target.closest('[data-dec]'), inc = e.target.closest('[data-inc]');
+        e.stopPropagation();
+        if (dec || inc) {
+          const key = (dec || inc).dataset.dec || (dec || inc).dataset.inc;
+          const cur = key === 'cols' ? cols : rows;
+          const next = inc ? (cur === 0 ? 2 : Math.min(12, cur + 1)) : (cur <= 1 ? 0 : cur - 1);
+          if (key === 'cols') cols = next; else rows = next;
+          paint(); await save(); return;
+        }
+        if (e.target.closest('[data-act=grid-auto]')) { cols = 0; rows = 0; await save(); closeAll(); await reload(); }
+      });
+      paint();
+    });
+  }
+
   /* "Sort ›": how the bookmarks in this collection are ordered. */
   function sortMenuItemsHtml(col) {
     return flyoutRowHtml('sort', ICONS.sort, 'Sort', sortModeLabel(col.sortMode));
@@ -993,6 +1071,7 @@
         favicon: item.favicon || '',
         meta: metaFor(item)
       }, viewMode)));
+      layoutTileGrids();
     });
     return card;
   }

@@ -575,6 +575,15 @@
     applySettings(false);
     renderAll();
     document.documentElement.classList.add('theme-ready');
+    /* Keep tile grids fitted when the window (and thus every collection) resizes. */
+    if (window.ResizeObserver && typeof layoutTileGrids === 'function') {
+      let tileRaf = 0;
+      const boardEl = $('#board');
+      if (boardEl) new ResizeObserver(() => {
+        if (tileRaf) return;
+        tileRaf = requestAnimationFrame(() => { tileRaf = 0; layoutTileGrids(); });
+      }).observe(boardEl);
+    }
     wireGlobalEvents();
     const verEl = $('#app-version');
     if (verEl && chrome.runtime && chrome.runtime.getManifest) verEl.textContent = 'v' + (chrome.runtime.getManifest().version || '');

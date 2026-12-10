@@ -344,6 +344,7 @@
       <hr>
       ${sortMenuItemsHtml(col)}
       ${viewMenuItemsHtml(col)}
+      ${gridMenuItemsHtml(col)}
       ${w ? sizeMenuItemsHtml(w) : ''}
       <hr>
       <div class="ws-item" data-act="dup"><span class="mi-ic">${ICONS.copyPlus}</span>Duplicate collection</div>
@@ -357,6 +358,7 @@
     if (w) wireMoveBoardMenuItem(menu, w, close, rect);
     if (w) wireTintMenuItem(menu, w, close);
     wireViewMenuItems(menu, col, close);
+    wireGridMenuItems(menu, col, close);
     menu.querySelector('[data-act=add]').onclick = () => { close(); openBookmarkModal(null, col.id); };
     menu.querySelector('[data-act=edit]').onclick = () => { close(); openRenameCollectionModal(col); };
     menu.querySelector('[data-act=select]').onclick = () => { close(); selectMode = true; renderBoard(); };
