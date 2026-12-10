@@ -884,14 +884,6 @@ async function createWorkspace(name, opts) {
   });
 }
 
-/* Move a collection (with its bookmarks and widget) into a brand-new
-   workspace, then make that workspace active so the user lands on it.
-   The collection widget moves onto the new workspace's board. */
-async function moveCollectionToNewWorkspace(colId, name) {
-  const created = await createWorkspace(name);
-  await moveCollectionToWorkspace(colId, created.id);
-}
-
 /* Move a collection (with its bookmarks and widget) onto an existing
    workspace's active board, then make that workspace active so the user
    lands on it. */
@@ -980,11 +972,6 @@ async function updateCollection(id, patch) {
   });
 }
 
-async function toggleCollectionPin(id) {
-  return setState((d) => {
-    if (d.collections[id]) d.collections[id].pinned = !d.collections[id].pinned;
-  });
-}
 
 async function duplicateCollection(id) {
   return setState((d) => {
@@ -1008,11 +995,6 @@ async function duplicateCollection(id) {
   });
 }
 
-async function reorderCollections(orderedIds) {
-  return setState((d) => {
-    orderedIds.forEach((id, i) => { if (d.collections[id]) d.collections[id].order = i; });
-  });
-}
 
 async function setCollectionSortMode(id, mode) {
   return setState((d) => {
@@ -1196,11 +1178,6 @@ async function deleteWidget(id) {
   return setState((d) => { delete d.widgets[id]; });
 }
 
-async function reorderWidgets(orderedIds) {
-  return setState((d) => {
-    orderedIds.forEach((id, i) => { if (d.widgets[id]) d.widgets[id].order = i; });
-  });
-}
 
 /* ---------- Boards (named layouts within a workspace) ---------- */
 
@@ -1671,48 +1648,6 @@ async function syncBrowserCollection(colId, items, syncSource, max) {
   });
 }
 
-async function importBrowserBookmarks(items, wsIdOverride) {
-  return setState((d) => {
-    const wsId = wsIdOverride || d.meta.activeWorkspaceId;
-    const MAX_BOOKMARKS = 250;
-    const MAX_COLLECTIONS = 6;
-    const created = { collections: 0, bookmarks: 0, skippedBookmarks: 0 };
-    const colIds = {};
-    (items || []).forEach(it => {
-      if (!it || !it.url) return;
-      if (created.bookmarks >= MAX_BOOKMARKS) { created.skippedBookmarks++; return; }
-      let colId = colIds[it.collection];
-      if (!colId) {
-        if (created.collections >= MAX_COLLECTIONS) return;
-        colId = uid();
-        const existing = Object.values(d.collections).filter(c => c.workspaceId === wsId);
-        d.collections[colId] = {
-          id: colId, workspaceId: wsId,
-          name: it.collection || 'Imported bookmarks',
-          color: DEFAULT_COLLECTION_COLORS[existing.length % DEFAULT_COLLECTION_COLORS.length],
-          order: existing.length, pinned: false, description: '', sortMode: 'manual', viewMode: null, createdAt: now()
-        };
-        const boardId = activeBoardIdFor(d, wsId);
-        const widgetOrder = Object.values(d.widgets).filter(w => w.boardId === boardId).length;
-        const wid = uid();
-        d.widgets[wid] = { id: wid, workspaceId: wsId, boardId, type: 'collection', collectionId: colId, span: 1, rowSpan: 1, tintColor: null, order: widgetOrder, createdAt: now() };
-        assignWidgetPosition(d, wid);
-        colIds[it.collection] = colId;
-        created.collections++;
-      }
-      const id = uid();
-      const siblings = Object.values(d.bookmarks).filter(b => b.collectionId === colId);
-      d.bookmarks[id] = {
-        id, collectionId: colId, workspaceId: wsId,
-        title: it.title || it.url, url: it.url,
-        favicon: '', tags: [], notes: '', pinned: false, tintColor: null,
-        order: siblings.length, createdAt: now()
-      };
-      created.bookmarks++;
-    });
-    return created;
-  });
-}
 
 function bookmarksHTMLExport(collections, bookmarksByCollection) {
   let html = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n';
@@ -1732,20 +1667,19 @@ function escapeHtml(s) {
 }
 
 const TabsDB = {
-  uid, DEFAULT_COLLECTION_COLORS, NOTIFICATION_DEFAULTS, notificationSettings,
+  uid, NOTIFICATION_DEFAULTS, notificationSettings,
   init, getState, setState, clearAll, onChange, storageStats,
-  createWorkspace, updateWorkspace, deleteWorkspace, setActiveWorkspace, moveCollectionToNewWorkspace, moveCollectionToWorkspace,
-  createCollection, updateCollection, reorderCollections, deleteCollection,
-  toggleCollectionPin, duplicateCollection, setCollectionSortMode, setCollectionViewMode,
+  createWorkspace, updateWorkspace, deleteWorkspace, setActiveWorkspace, moveCollectionToWorkspace,
+  createCollection, updateCollection, deleteCollection,
+  duplicateCollection, setCollectionSortMode, setCollectionViewMode,
   createBookmark, updateBookmark, updateBookmarks, moveBookmarks, reorderBookmarks, deleteBookmarks, toggleBookmarkPin, duplicateBookmark,
-  updateSettings, settingsOf, globalSettingsOf, copyWorkspaceSettings, resetWorkspaceSettings, replaceWorkspaceSettings, deleteCustomTheme,
-  defaultWorkspaceSettings, GLOBAL_SETTING_KEYS, DEFAULT_LIGHT_THEME_ID, DEFAULT_DARK_THEME_ID,
-  WIDGET_TYPES, createWidget, updateWidget, deleteWidget, reorderWidgets, setWidgetCells, normalizeCells, validateCells, repairBoardCells, BOARD_COLS,
+  updateSettings, settingsOf, copyWorkspaceSettings, resetWorkspaceSettings, replaceWorkspaceSettings, deleteCustomTheme,
+  DEFAULT_LIGHT_THEME_ID,
+  WIDGET_TYPES, createWidget, updateWidget, deleteWidget, setWidgetCells, normalizeCells, repairBoardCells, BOARD_COLS,
   createBoard, renameBoard, moveWidgetToBoard, deleteBoard, setActiveBoard,
   moveWidgetTo,
-  occupiedCellsOfBoard, firstEmptyCell, assignWidgetPosition,
   exportJSON, importJSON, inspectBackup, bookmarksHTMLExport,
-  importBrowserBookmarks, tmdbKeyOf, setTmdbKey, steamKeyOf, setSteamKey,
+  tmdbKeyOf, setTmdbKey, steamKeyOf, setSteamKey,
   addBrowserCollection, syncBrowserCollection
 };
 

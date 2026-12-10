@@ -207,5 +207,5 @@
     return !terms.length || !!scoreItem(terms, item);
   }
 
-  return { parseQuery, scoreItem, rank, matches, withinEdits };
+  return { parseQuery, rank, matches };
 });

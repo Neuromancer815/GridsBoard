@@ -197,5 +197,5 @@
     return total ? out.slice(0, total) : out;
   }
 
-  return { escapeHtml, fuzzyMatch, isCharBoundary, isCamelHump, highlightLabel, flattenTree, rankItems, groupBySection, childrenOf };
+  return { escapeHtml, fuzzyMatch, highlightLabel, flattenTree, rankItems, groupBySection };
 });

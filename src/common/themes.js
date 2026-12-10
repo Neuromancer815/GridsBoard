@@ -338,8 +338,8 @@
   }
 
   const Themes = {
-    PRESET_THEMES, COLLECTION_COLORS, COLOR_SLOTS, ALL_SLOT_KEYS,
-    CUSTOM_PREFIX, MAX_CUSTOM_THEMES, DEFAULT_LIGHT_ID, DEFAULT_DARK_ID, defaultTheme,
+    COLLECTION_COLORS, COLOR_SLOTS,
+    MAX_CUSTOM_THEMES, DEFAULT_LIGHT_ID, DEFAULT_DARK_ID, defaultTheme,
     resolveTheme, allThemes, findTheme, customThemes, normalizeCustom,
     newCustomId, isCustomId, isHex, normalizeHex, withDerivedColors
   };

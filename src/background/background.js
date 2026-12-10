@@ -317,96 +317,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ tabs: tabs.map(t => ({ id: t.id, index: t.index, windowId: t.windowId, title: t.title, url: t.url, favIconUrl: t.favIconUrl, active: t.active, pinned: t.pinned, mutedInfo: t.mutedInfo, audible: t.audible, discarded: t.discarded, canGoBack: t.canGoBack, canGoForward: t.canGoForward })) });
         break;
       }
-      case 'GET_WINDOW_COUNT': {
-        chrome.windows.getAll({}, (wins) => sendResponse({ count: wins.length }));
-        break;
-      }
-      case 'FOCUS_TAB': {
-        chrome.tabs.update(msg.tabId, { active: true }, (tab) => {
-          if (tab) chrome.windows.update(tab.windowId, { focused: true });
-          sendResponse({ ok: true });
-        });
-        break;
-      }
-      case 'CLOSE_TAB': {
-        chrome.tabs.remove(msg.tabId, () => sendResponse({ ok: true }));
-        break;
-      }
-      case 'CLOSE_TABS': {
-        const ids = Array.isArray(msg.tabIds) ? msg.tabIds.filter(id => id != null) : [];
-        if (!ids.length) { sendResponse({ ok: true }); break; }
-        chrome.tabs.remove(ids, () => {
-          const err = chrome.runtime.lastError;
-          sendResponse({ ok: !err, error: err ? err.message : undefined });
-        });
-        break;
-      }
-      case 'MOVE_TAB_TO': {
-        // `msg.index` is the target position in the tab strip *after* the moved
-        // tab has been removed (see tabs.move()). Movement can transiently throw
-        // "Tabs cannot be edited right now" while the user drags a browser tab,
-        // so retry briefly before giving up.
-        let done = false;
-        const finish = (ok, error) => { if (done) return; done = true; sendResponse({ ok, error }); };
-        const attempt = () => {
-          try {
-            const out = chrome.tabs.move(msg.tabId, { index: msg.index });
-            if (out && typeof out.then === 'function') {
-              out.then(() => finish(true), (err) => attemptError(err));
-            } else {
-              chrome.tabs.move(msg.tabId, { index: msg.index }, () => {
-                const err = chrome.runtime.lastError;
-                if (err) attemptError(err);
-                else finish(true);
-              });
-            }
-          } catch (err) { attemptError(err); }
-        };
-        let tries = 0;
-        const attemptError = (err) => {
-          if (err && /dragging|editing/i.test((err.message || '').toLowerCase()) && tries++ < 10) {
-            setTimeout(attempt, 60);
-          } else {
-            finish(false, err && err.message ? err.message : String(err));
-          }
-        };
-        attempt();
-        break;
-      }
-      case 'DUPLICATE_TAB': {
-        chrome.tabs.duplicate(msg.tabId, () => sendResponse({ ok: true }));
-        break;
-      }
-      case 'RELOAD_TAB': {
-        const bypass = !!msg.bypassCache;
-        chrome.tabs.reload(msg.tabId, { bypassCache: bypass }, () => sendResponse({ ok: true }));
-        break;
-      }
-      case 'GO_BACK_TAB':
-      case 'GO_FORWARD_TAB': {
-        const navFn = msg.type === 'GO_BACK_TAB' ? (chrome.tabs.goBack) : (chrome.tabs.goForward);
-        if (!navFn) { sendResponse({ ok: false, error: 'not supported' }); break; }
-        let answered = false;
-        const finish = (ok, errMsg) => {
-          if (answered) return;
-          answered = true;
-          sendResponse({ ok, error: errMsg });
-        };
-        try {
-          const p = msg.type === 'GO_BACK_TAB' ? chrome.tabs.goBack(msg.tabId) : chrome.tabs.goForward(msg.tabId);
-          if (p && typeof p.then === 'function') p.then(() => finish(true), (err) => finish(false, (err && err.message) || String(err)));
-          else (msg.type === 'GO_BACK_TAB' ? chrome.tabs.goBack(msg.tabId, (res) => {
-            const err = chrome.runtime.lastError;
-            finish(!err && res);
-          }) : chrome.tabs.goForward(msg.tabId, (res) => {
-            const err = chrome.runtime.lastError;
-            finish(!err && res);
-          }));
-        } catch (err) {
-          finish(false, (err && err.message) || String(err));
-        }
-        break;
-      }
       case 'GET_DOWNLOADS': {
         if (!chrome.downloads || !chrome.downloads.search) { sendResponse({ downloads: [] }); break; }
         const count = msg.count || 8;
@@ -417,26 +327,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             .slice(0, count)
             .map(d => ({ id: d.id, url: d.url || d.finalUrl || '', filename: d.filename || '', size: d.fileSize || d.bytesReceived || 0, endTime: d.endTime }))
         });
-        break;
-      }
-      case 'OPEN_DOWNLOAD': {
-        if (!chrome.downloads || !chrome.downloads.open) { sendResponse({ ok: false, error: 'not supported' }); break; }
-        let answered = false;
-        const finish = (ok, errMsg) => {
-          if (answered) return;
-          answered = true;
-          sendResponse({ ok, error: errMsg });
-        };
-        try {
-          const p = chrome.downloads.open(msg.id);
-          if (p && typeof p.then === 'function') p.then(() => finish(true), (err) => finish(false, (err && err.message) || String(err)));
-          else chrome.downloads.open(msg.id, () => {
-            const err = chrome.runtime.lastError;
-            finish(!err, err ? err.message : undefined);
-          });
-        } catch (err) {
-          finish(false, (err && err.message) || String(err));
-        }
         break;
       }
       case 'SHOW_DOWNLOAD': {
@@ -469,18 +359,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             });
           });
         sendResponse({ history: out.slice(0, count) });
-        break;
-      }
-      case 'GET_HISTORY_VISITS': {
-        // Every recorded visit for one URL, oldest → newest, with the
-        // transition kind (typed / followed a link / reload / form / ...).
-        if (!msg.url || !chrome.history || !chrome.history.getVisits) { sendResponse({ visits: [] }); break; }
-        const visits = await new Promise(res => chrome.history.getVisits({ url: msg.url }, res));
-        const sorted = ((visits || []).slice())
-          .filter(v => v && v.visitTime)
-          .sort((a, b) => (a.visitTime || 0) - (b.visitTime || 0))
-          .map(v => ({ visitTime: v.visitTime, transition: v.transition || '' }));
-        sendResponse({ visits: sorted });
         break;
       }
       case 'GET_HISTORY_DETAILS': {
@@ -563,50 +441,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true });
         break;
       }
-      case 'TOGGLE_PIN_TAB': {
-        chrome.tabs.update(msg.tabId, { pinned: msg.pinned }, () => sendResponse({ ok: true }));
-        break;
-      }
-      case 'TOGGLE_MUTE_TAB': {
-        // Flip from the tab's *live* state so "mute" always toggles to
-        // "unmute" (and back) no matter how stale the sidebar's copy is.
-        chrome.tabs.get(msg.tabId, (t) => {
-          const muted = !(t && t.mutedInfo && t.mutedInfo.muted);
-          chrome.tabs.update(msg.tabId, { muted }, () => sendResponse({ ok: true }));
-        });
-        break;
-      }
-      case 'MOVE_TAB_NEW_WINDOW': {
-        chrome.windows.create({ tabId: msg.tabId }, () => sendResponse({ ok: true }));
-        break;
-      }
-      case 'DISCARD_TAB': {
-        // Manually unload a tab from memory (Chrome keeps it in the tab
-        // strip but frees its process/memory — like Zen Browser's "unload
-        // tab"). Chrome silently no-ops this on the focused/active tab, so
-        // the caller avoids offering it there. Plain promise-style call so
-        // it behaves the same on Firefox and Chrome; a clean resolve means
-        // "discarded" and the caller's follow-up refresh reflects the state.
-        if (!chrome.tabs.discard) { sendResponse({ ok: false, error: 'not supported' }); break; }
-        let answered = false;
-        const finish = (ok, errMsg) => {
-          if (answered) return;
-          answered = true;
-          sendResponse({ ok, error: errMsg });
-        };
-        try {
-          const p = chrome.tabs.discard(msg.tabId);
-          if (p && typeof p.then === 'function') {
-            p.then(() => finish(true), (err) => finish(false, (err && err.message) || String(err)));
-          } else {
-            // No promise support (unlikely): optimistic, next refresh shows truth.
-            finish(true);
-          }
-        } catch (err) {
-          finish(false, (err && err.message) || String(err));
-        }
-        break;
-      }
       case 'OPEN_URL': {
         openUrlFromDashboard(msg, sender, () => sendResponse({ ok: true }));
         return true; // async
@@ -647,38 +481,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               .map(c => ({ name: c.name, shortcut: c.shortcut || '', description: c.description || '' }))
           });
         });
-        break;
-      }
-      case 'IMPORT_BOOKMARKS': {
-        if (!chrome.bookmarks || !chrome.bookmarks.getTree) { sendResponse({ ok: false, error: 'not supported' }); break; }
-        (async () => {
-          try {
-            const tree = await new Promise(res => chrome.bookmarks.getTree(res));
-            const items = [];
-            const MAX = 250;
-            const umbrellaRoots = new Set(['Bookmarks Toolbar', 'Bookmarks bar', 'Other bookmarks', 'Mobile bookmarks', 'Managed bookmarks']);
-            const walk = (node, colTitle) => {
-              for (const child of (node.children || [])) {
-                if (items.length >= MAX) return;
-                if (child.url) {
-                  items.push({ collection: colTitle || 'Imported bookmarks', title: child.title || child.url, url: child.url });
-                } else {
-                  // Folders become their own collection; deeper nesting is
-                  // flattened into that same collection (the model is flat).
-                  walk(child, colTitle || (child.title || 'Imported bookmarks'));
-                }
-              }
-            };
-            for (const root of (tree[0] && tree[0].children) || []) {
-              if (root.url) { items.push({ collection: 'Imported bookmarks', title: root.title || root.url, url: root.url }); continue; }
-              walk(root, umbrellaRoots.has(root.title) ? null : root.title);
-            }
-            const created = await DB.importBrowserBookmarks(items);
-            sendResponse({ ok: true, ...created });
-          } catch (e) {
-            sendResponse({ ok: false, error: String((e && e.message) || e) });
-          }
-        })();
         break;
       }
       case 'ADD_BROWSER_COLLECTION': {
@@ -751,24 +553,12 @@ DB.onChange(async () => {
   if (changed) scheduleBrowserDataSync(600);
 });
 
-/* Live update push for open dashboards.
-   Any tab/window/session change is debounced into a single lightweight
-   TABS_CHANGED broadcast. The dashboard re-fetches its Open Tabs and
-   Recently Closed lists on receipt, so the sidebar updates the instant a
-   tab opens/closes/navigates instead of waiting up to the next poll. The
-   poll stays as a safety net for anything that happens while no dashboard
-   is listening (chrome.runtime.sendMessage resolves/rejects harmlessly when
-   no receiving context is open, which is why the promise is swallowed). */
+/* Tab/window changes refresh the toolbar badge (debounced, since a burst
+   of tab events usually means a window change is still settling). */
 let broadcastTimer = null;
 function broadcastTabsChanged() {
   clearTimeout(broadcastTimer);
-  broadcastTimer = setTimeout(() => {
-    updateTabBadge();
-    try {
-      const p = chrome.runtime.sendMessage({ type: 'TABS_CHANGED' });
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (e) { /* no dashboard open to notify */ }
-  }, 200);
+  broadcastTimer = setTimeout(updateTabBadge, 200);
 }
 
 /* Live open-tab counter on the toolbar icon. The badge shows how many tabs

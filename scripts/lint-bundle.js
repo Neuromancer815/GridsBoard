@@ -5,8 +5,7 @@
  * can't tell a typo from a function defined in another file. This reads the <script> list from
  * newtab/index.html, concatenates the files in load order and lints the result, then maps every
  * message back to its real file and line. It catches:
- *   - references to names that don't exist anywhere (the class of bug that broke
- *     importBrowserBookmarks: a variable that was never declared),
+ *   - references to names that don't exist anywhere (undeclared variables),
  *   - top-level functions and variables nothing uses (dead code),
  *   - the same name declared in two files.
  */

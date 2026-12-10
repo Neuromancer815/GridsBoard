@@ -888,9 +888,8 @@
       else if (k === 'b' && e.shiftKey) cycleBoards(-1);      // prev board
     });
 
-    // No polling intervals: the background pushes TABS_CHANGED on every
-    // tab/window event and DOWNLOADS_CHANGED when the browser's
-    // download list changes, so downloads stay live without timers.
+    // No polling intervals: the background pushes DOWNLOADS_CHANGED when
+    // the browser's download list changes, so downloads stay live without timers.
 
     wireSettingsPanel();
   }

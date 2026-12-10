@@ -24,10 +24,8 @@
     });
   }
 
-  function lighten(hex, pct) { return mix(hex, '#ffffff', pct / 100); }
   function darken(hex, pct) { return mix(hex, '#000000', pct / 100); }
 
-  function withAlpha(hex, alphaHex) { return hex + alphaHex; }
 
   function rgbToHsl({ r, g, b }) {
     r /= 255; g /= 255; b /= 255;
@@ -88,7 +86,7 @@
     return 0.2126 * rl + 0.7152 * gl + 0.0722 * bl;
   }
 
-  const ColorUtils = { hexToRgb, rgbToHex, mix, lighten, darken, withAlpha, relativeLuminance, rgbToHsl, hslToRgb, vibrant, recolorSvg };
+  const ColorUtils = { mix, darken, relativeLuminance, vibrant, recolorSvg };
   if (typeof module !== 'undefined') module.exports = ColorUtils;
   root.ColorUtils = ColorUtils;
 })(typeof self !== 'undefined' ? self : this);

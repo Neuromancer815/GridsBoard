@@ -2,14 +2,18 @@
   "manifest_version": 2,
   "name": "GridsBoard",
   "version": "2.0.0",
-  "description": "A rich, customizable new-tab dashboard for organizing bookmarks into collections and workspaces, with tab sessions and quick-add.",
+  "description": "A rich, customizable new-tab dashboard for organizing bookmarks into collections and workspaces.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["https://api.themoviedb.org/*", "https://image.tmdb.org/*", "https://www.steamgriddb.com/*", "https://cdn2.steamgriddb.com/*", 
+  "permissions": [
+    "https://api.themoviedb.org/*",
+    "https://image.tmdb.org/*",
+    "https://www.steamgriddb.com/*",
+    "https://cdn2.steamgriddb.com/*",
     "storage",
     "unlimitedStorage",
     "tabs",

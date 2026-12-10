@@ -294,15 +294,7 @@
     return { count: keys.length, bytes: keys.reduce((n, k) => n + cache[k].d.length, 0) };
   }
 
-  /* ---------- refetch title + icon ---------- */
-  function hasAccess(url) {
-    return new Promise((resolve) => {
-      if (!chrome.permissions || !chrome.permissions.contains) return resolve(true);
-      let origin;
-      try { origin = new URL(url).origin + '/*'; } catch (e) { return resolve(false); }
-      chrome.permissions.contains({ origins: [origin] }, (ok) => resolve(!!ok));
-    });
-  }
+  /* ---------- refetch page meta ---------- */
   /* Must be called from a click handler (user gesture). Asks once for all-sites
      access, since refetching reads arbitrary bookmarked pages. */
   function requestAccess() {
@@ -379,5 +371,5 @@
   if (typeof document !== 'undefined') document.addEventListener('error', onImgError, true);
   if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { if (dirty) save(); });
 
-  self.Favicons = { init, setSource, refreshTheme, src, img, letter, candidates, ensure, put, clear, stats, hostOf, usable, hasAccess, requestAccess, refetchMeta };
+  self.Favicons = { init, setSource, refreshTheme, src, img, letter, put, clear, stats, hostOf, usable, requestAccess, refetchMeta };
 })();

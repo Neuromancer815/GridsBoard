@@ -2,7 +2,7 @@
   "name": "gridsboard",
   "version": "2.0.0",
   "private": true,
-  "description": "A new tab page for people with too many tabs (Chrome MV3 + Firefox MV2).",
+  "description": "A customizable Firefox new-tab dashboard with an 8-column board of collections and widgets.",
   "license": "MIT",
   "engines": {
     "node": ">=22"

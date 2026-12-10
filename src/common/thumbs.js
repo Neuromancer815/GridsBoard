@@ -170,5 +170,5 @@
     if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
   }
 
-  self.Thumbs = { url, hydrate, fetchAndStore, remove, gc, clear, stats };
+  self.Thumbs = { url, fetchAndStore, remove, gc, clear, stats };
 })();
