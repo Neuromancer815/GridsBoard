@@ -11,7 +11,8 @@
  *   - a persistent cache of icons as small data: URIs (own storage key, so
  *     writing it never triggers a board re-render), with a TTL, an LRU cap,
  *     and negative caching so dead hosts aren't re-probed on every render;
- *   - refetchMeta(): re-reads a page's <title> and best icon.
+ *   - refetchMeta(): re-reads a page's <title>/description/image. It never
+ *     touches icons, so refetching can't reset a bookmark's favicon.
  *
  * Plain classic script; exposes self.Favicons.
  */
@@ -140,13 +141,15 @@
 
   /* Ordered list of things to try for <img src>, best first. The last entry is
      always the letter tile, which cannot fail. */
-  function candidates(pageUrl, stored) {
+  function candidates(pageUrl, stored, opts) {
     const out = [];
     const host = hostOf(pageUrl);
     const c = host && cache[host];
     if (c && c.d && !c.m) out.push(c.d);
     if (usable(stored) && !bad.has(stored)) out.push(stored);
-    if (host && !(c && c.m && (Date.now() - c.t) < MISS_TTL_MS)) {
+    // opts.skipProviders: private/LAN hosts — public icon services can't
+    // reach them and may answer with a generic globe instead of failing.
+    if (host && !(opts && opts.skipProviders) && !(c && c.m && (Date.now() - c.t) < MISS_TTL_MS)) {
       providers().forEach(p => out.push(providerUrl(p, host)));
     }
     out.push(letter(pageUrl));
@@ -179,7 +182,7 @@
     if (!t || t.tagName !== 'IMG' || t.dataset.favUrl === undefined) return;
     const failed = t.getAttribute('src');
     if (failed && failed !== letter(t.dataset.favUrl)) bad.add(failed);
-    const list = candidates(t.dataset.favUrl, t.dataset.favStored);
+    const list = candidates(t.dataset.favUrl, t.dataset.favStored, { skipProviders: t.dataset.favSkipProviders === '1' });
     const next = list.find(u => u !== failed);
     if (next && next !== failed) t.src = next;
     else if (t.src !== letter(t.dataset.favUrl)) t.src = letter(t.dataset.favUrl);
@@ -332,26 +335,6 @@
     try { reader.cancel(); } catch (e) { /* ignore */ }
     return out;
   }
-  function pickIcon(doc, base) {
-    const links = Array.from(doc.querySelectorAll('link[rel][href]')).filter(l => /(^|\s)(icon|shortcut|apple-touch-icon(-precomposed)?)(\s|$)/i.test(l.getAttribute('rel')));
-    const scored = links.map(l => {
-      const sizes = (l.getAttribute('sizes') || '').match(/(\d+)x\d+/);
-      const px = sizes ? parseInt(sizes[1], 10) : 0;
-      const rel = l.getAttribute('rel').toLowerCase();
-      const isApple = rel.indexOf('apple') !== -1;
-      const isSvg = /svg/i.test(l.getAttribute('type') || '') || /\.svg(\?|$)/i.test(l.getAttribute('href'));
-      // Prefer something near 32-64px; apple icons are a good (large, clean) fallback.
-      let score = px ? 100 - Math.abs(48 - px) : 40;
-      if (isApple) score -= 10;
-      if (isSvg) score += 15;
-      return { href: l.getAttribute('href'), score };
-    }).sort((a, b) => b.score - a.score);
-    const out = [];
-    for (const s of scored) { try { out.push(new URL(s.href, base).href); } catch (e) { /* skip */ } }
-    try { out.push(new URL('/favicon.ico', base).href); } catch (e) { /* skip */ }
-    return out.filter((u, i) => out.indexOf(u) === i && /^https?:/i.test(u));
-  }
-
   function metaContent(doc, selectors) {
     for (const sel of selectors) {
       const m = doc.querySelector(sel);
@@ -364,16 +347,19 @@
     try { const a = new URL(u, base); return /^https?:$/.test(a.protocol) ? a.href : ''; } catch (e) { return ''; }
   }
 
-  /* Returns { title, description, siteName, image (absolute url), favicon (url),
-     iconData } — any field may be '' if the page doesn't declare it. Throws on
-     network/permission failure. */
+  /* Returns { title, description, siteName, image (absolute url) } — any
+     field may be '' if the page doesn't declare it. Throws on network/
+     permission failure. Deliberately does NOT read, download, cache or swap
+     the page icon: refetching must never reset a bookmark's icon (custom
+     SVG or stored favicon) — favicon/iconData are returned empty for
+     shape compatibility and are always ignored by callers. */
   async function refetchMeta(pageUrl) {
     if (!hostOf(pageUrl)) throw new Error('Not a web page');
     const ctl = new AbortController();
     const res = await withTimeout(fetch(pageUrl, { credentials: 'omit', redirect: 'follow', signal: ctl.signal, headers: { Accept: 'text/html,application/xhtml+xml' } }), FETCH_TIMEOUT, ctl);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const ctype = res.headers.get('content-type') || '';
-    let title = '', description = '', siteName = '', image = '', icons = [];
+    let title = '', description = '', siteName = '', image = '';
     if (/html|xml/i.test(ctype) || !ctype) {
       const html = await readCapped(res, 300 * 1024);
       const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -386,16 +372,8 @@
       const img = metaContent(doc, ['meta[property="og:image:secure_url"]', 'meta[property="og:image"]', 'meta[name="twitter:image"]', 'meta[name="twitter:image:src"]']);
       if (img) image = absUrl(img, base);
       if (!image) { const l = doc.querySelector('link[rel="image_src"][href]'); if (l) image = absUrl(l.getAttribute('href'), base); }
-      icons = pickIcon(doc, base);
-    } else {
-      try { icons = [new URL('/favicon.ico', res.url || pageUrl).href]; } catch (e) { /* ignore */ }
     }
-    let favicon = '', iconData = '';
-    for (const u of icons) {
-      try { iconData = await downloadIcon(u); favicon = u; break; } catch (e) { /* next */ }
-    }
-    if (iconData) put(pageUrl, iconData);
-    return { title, description, siteName, image, favicon, iconData };
+    return { title, description, siteName, image, favicon: '', iconData: '' };
   }
 
   if (typeof document !== 'undefined') document.addEventListener('error', onImgError, true);

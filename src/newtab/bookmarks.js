@@ -6,6 +6,73 @@
     sendMsg('OPEN_URL', { url: bm.url });
   }
 
+  /* ===== Custom SVG icons + self-hosted host detection =====
+     A bookmark may carry customIcon: raw <svg>…</svg> markup (set in Edit
+     details). It is rendered as an <img> data: URI so its scripts can never
+     execute, and it wins over the site favicon everywhere. */
+  function customIconSrc(bm) {
+    const v = bm && typeof bm.customIcon === 'string' ? bm.customIcon.trim() : '';
+    if (!v) return '';
+    if (/^data:image\//i.test(v) || /^https?:\/\//i.test(v)) return v;
+    if (/<svg[\s>]/i.test(v)) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(v);
+    return '';
+  }
+  function bookmarkIconHtml(bm, cls) {
+    const stored = bm.favicon && Favicons.usable(bm.favicon) ? bm.favicon : '';
+    const src = customIconSrc(bm);
+    if (src) return `<img class="${escapeHtml(cls || 'bm-favicon')}" src="${escapeHtml(src)}" alt="" loading="lazy" decoding="async" data-fav-url="${escapeHtml(bm.url || '')}" data-fav-stored="${escapeHtml(stored)}" data-fav-step="0">`;
+    // Private/LAN hosts in normal tiles + rows too: public providers can't
+    // reach them and may answer a generic globe, so start from the site's
+    // own icon and skip providers in the fallback chain. data-fav-host is
+    // kept here (unlike icon-only) so a refetch can swap in the cached icon.
+    if (isPrivateIconHost(bm.url)) {
+      let iconSrc = stored;
+      if (!iconSrc) { try { iconSrc = new URL(bm.url).origin + '/favicon.ico'; } catch (e) { iconSrc = ''; } }
+      if (iconSrc) {
+        const host = Favicons.hostOf(bm.url);
+        return `<img class="${escapeHtml(cls || 'bm-favicon')}" src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" data-fav-url="${escapeHtml(bm.url || '')}" data-fav-stored="${escapeHtml(stored)}" data-fav-step="0" data-fav-skip-providers="1"${host ? ` data-fav-host="${escapeHtml(host)}"` : ''}>`;
+      }
+    }
+    return favImg(bm.url, bm.favicon, cls);
+  }
+  /* Validate/normalize custom-icon textarea input. Accepts raw SVG markup
+     or a data:image/svg+xml URI (decoded back to markup). */
+  function parseCustomIconInput(raw) {
+    let v = String(raw || '').trim();
+    if (!v) return { value: null };
+    if (/^data:image\/svg\+xml/i.test(v)) {
+      const comma = v.indexOf(',');
+      if (comma < 0) return { error: 'That SVG data URI is malformed' };
+      try { v = (/;base64,/i.test(v.slice(0, comma)) ? atob(v.slice(comma + 1)) : decodeURIComponent(v.slice(comma + 1))).trim(); }
+      catch (e) { return { error: 'That SVG data URI could not be decoded' }; }
+      if (!v) return { value: null };
+    }
+    if (v.length > 131072) return { error: 'Custom SVG is too large (max 128 KB)' };
+    if (!/<svg[\s>]/i.test(v.slice(0, 1000)) || !/<\/svg>\s*$/i.test(v)) return { error: 'Custom icon must be complete <svg>…</svg> markup' };
+    if (/<script[\s>]|\son\w+\s*=|javascript:/i.test(v)) return { error: 'Custom SVG must not contain scripts, event handlers or javascript: URLs' };
+    return { value: v };
+  }
+  /* LAN / private / intranet hosts: public favicon providers cannot reach
+     them (and may return a generic globe with HTTP 200), so icon-only mode
+     must use the site's own icon and skip providers in the fallback chain. */
+  function isPrivateIconHost(url) {
+    let u;
+    try { u = new URL(url); } catch (e) { return false; }
+    if (!/^https?:$/.test(u.protocol)) return false;
+    const h = (u.hostname || '').toLowerCase();
+    if (!h) return false;
+    if (h === 'localhost' || h === '::1' || h === '[::1]') return true;
+    if (h.indexOf(':') !== -1) return true; // IPv6 literal (loopback/ULA/link-local)
+    if (/\.(local|lan|home|internal|intranet|corp|ts\.net)$/.test(h)) return true;
+    if (h.indexOf('.') === -1) return true; // single-label intranet hostname
+    const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = +ipv4[1], b = +ipv4[2];
+      return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+    }
+    return false;
+  }
+
   /* Virtual bookmarks: live browser data (Most visited, History) rendered
      through the same bookmark-item/tile look and open/copy behavior as a
      real collection, but with no store operations behind them. */
@@ -129,24 +196,56 @@
         ? `<input type="checkbox" class="bm-select checkbox bm-select-tile" ${SELECTED.has(bm.id) ? 'checked' : ''}>`
         : (bm.pinned ? `<span class="bm-pin-ic">${ICONS.pin}</span>` : '');
       const posterUrl = (steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w500');
-      const hasThumb = !posterUrl && !!bm.thumbAt && bookmarkShowsPreview(bm);
+      const iconOnly = !posterUrl && col && col.iconOnly;
+      const hasThumb = !posterUrl && !iconOnly && !!bm.thumbAt && bookmarkShowsPreview(bm);
       if (hasThumb) item.classList.add('has-thumb');
       if (posterUrl) item.title = tipText;
+      // Icon-only source priority (all cases omit data-fav-host so the
+      // <=64px download cache never downgrades the chosen icon; the shared
+      // error handler still walks the fallback chain on failure):
+      //  1. per-bookmark custom SVG (always scalable, never pixelates)
+      //  2. private/LAN hosts: the site's own stored icon, else
+      //     <origin>/favicon.ico — public providers can't reach these and
+      //     may answer a generic globe, so they're skipped in the chain too
+      //  3. stored scalable/large icons (SVG, apple-touch, 192+ hints)
+      //  4. public sites: 128px provider (best available resolution; the
+      //     default 16-32px chain pixelates when stretched to fill a slot)
+      const customSrc = customIconSrc(bm);
+      const privateHost = !customSrc && isPrivateIconHost(bm.url);
+      const storedFav = bm.favicon && Favicons.usable(bm.favicon) ? bm.favicon : '';
+      const storedLarge = !!storedFav && (/\.svg(\?|#|$)/i.test(storedFav) || /^data:image\/svg/i.test(storedFav) || /apple-touch-icon|icon[-_]?(\d{3,})/i.test(storedFav));
+      let iconSrc = customSrc;
+      if (!iconSrc && privateHost) {
+        if (storedFav) iconSrc = storedFav;
+        else { try { iconSrc = new URL(bm.url).origin + '/favicon.ico'; } catch (e) { iconSrc = ''; } }
+      } else if (!iconSrc && storedLarge) {
+        iconSrc = storedFav;
+      } else if (!iconSrc) {
+        const iconHost = hostnameOf(bm.url);
+        iconSrc = iconHost
+          ? `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent('https://' + iconHost)}&size=128`
+          : storedFav;
+      }
+      const iconHtml = iconSrc
+        ? `<img class="bm-favicon bm-icononly" src="${escapeHtml(iconSrc)}" alt="" loading="lazy" decoding="async" data-fav-url="${escapeHtml(bm.url)}" data-fav-stored="${escapeHtml(storedFav)}" data-fav-step="0"${privateHost ? ' data-fav-skip-providers="1"' : ''}>`
+        : favImg(bm.url, bm.favicon, 'bm-favicon bm-icononly');
       item.innerHTML = posterUrl
         ? `${selectHtml}${menuHtml}<img class="bm-poster" src="${escapeHtml(posterUrl)}" alt="" loading="lazy">`
-        : `
+        : iconOnly
+          ? `${selectHtml}${menuHtml}${iconHtml}`
+          : `
         ${selectHtml}
         ${menuHtml}
         ${hasThumb
-          ? `<div class="bm-thumb-wrap"><img class="bm-thumb" data-thumb="${escapeHtml(bm.id)}" alt="" decoding="async">${favImg(bm.url, bm.favicon, 'bm-favicon')}</div>`
-          : favImg(bm.url, bm.favicon, 'bm-favicon')}
+          ? `<div class="bm-thumb-wrap"><img class="bm-thumb" data-thumb="${escapeHtml(bm.id)}" alt="" decoding="async">${bookmarkIconHtml(bm, 'bm-favicon')}</div>`
+          : bookmarkIconHtml(bm, 'bm-favicon')}
         <div class="bm-title" title="${escapeHtml(tipText)}">${escapeHtml(bm.title)}</div>
         ${timeHtml}`;
     } else {
       item.innerHTML = `
         ${selectMode ? `<input type="checkbox" class="bm-select checkbox" ${SELECTED.has(bm.id) ? 'checked' : ''}>` : ''}
         ${bm.pinned ? `<span class="bm-pin-ic">${ICONS.pin}</span>` : ''}
-        ${(steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w185') ? `<img class="bm-poster-list" src="${escapeHtml((steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w185'))}" alt="" loading="lazy">` : favImg(bm.url, bm.favicon, 'bm-favicon')}
+        ${(steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w185') ? `<img class="bm-poster-list" src="${escapeHtml((steamArtwork(bm) || {}).url || tmdbPosterUrl(bm, 'w185'))}" alt="" loading="lazy">` : bookmarkIconHtml(bm, 'bm-favicon')}
         <span class="bm-title" title="${escapeHtml(tipText)}">${escapeHtml(bm.title)}</span>
         ${timeHtml}
         ${tagsHtml}
@@ -362,6 +461,7 @@
       <hr>
       ${sortMenuItemsHtml(col)}
       ${viewMenuItemsHtml(col)}
+      <div class="ws-item" data-act="icononly"><span class="mi-ic">${col.iconOnly ? ICONS.check : ''}</span>Icons only</div>
       ${gridMenuItemsHtml(col)}
       ${w ? sizeMenuItemsHtml(w) : ''}
       <hr>
@@ -377,6 +477,7 @@
     if (w) wireTintMenuItem(menu, w, close);
     wireViewMenuItems(menu, col, close);
     wireGridMenuItems(menu, col, close);
+    menu.querySelector('[data-act=icononly]').onclick = async () => { close(); await DB.updateCollection(col.id, { iconOnly: !col.iconOnly }); await reload(); };
     menu.querySelector('[data-act=add]').onclick = () => { close(); openBookmarkModal(null, col.id); };
     menu.querySelector('[data-act=imp-pins]').onclick = () => { close(); importFirefoxPinsInto(col); };
     menu.querySelector('[data-act=imp-browser]').onclick = () => { close(); openBookmarkImportPicker(col); };
@@ -565,7 +666,7 @@
     const options = cols.map(c => `<option value="${c.id}" ${((existing ? existing.collectionId : defaultCollectionId) === c.id) ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
     const body = `
       <div class="entity-head">
-        <span class="entity-fav">${existing ? favImg(existing.url, existing.favicon, 'bm-favicon') : ICONS.link}</span>
+        <span class="entity-fav">${existing ? bookmarkIconHtml(existing, 'bm-favicon') : ICONS.link}</span>
         <div class="entity-heading">
           <h2 title="${existing ? escapeHtml(existing.title) : ''}">${existing ? escapeHtml(existing.title) : 'Add bookmark'}</h2>
           <div class="entity-sub">${existing ? escapeHtml(hostnameOf(existing.url)) : 'Save a link to one of your collections'}</div>
@@ -576,6 +677,18 @@
       <div class="field"><label>Collection</label><select id="mb-collection">${options}</select></div>
       <div class="field"><label>Tags (comma separated)</label><input type="text" id="mb-tags" value="${existing ? escapeHtml((existing.tags || []).join(', ')) : ''}"></div>
       <div class="field"><label>Notes</label><textarea id="mb-notes">${existing ? escapeHtml(existing.notes || '') : ''}</textarea></div>
+      <div class="field"><label>Custom SVG icon (optional)</label>
+        <div class="custom-icon-row">
+          <div class="custom-icon-preview" id="mb-custom-preview" title="Preview"></div>
+          <div class="custom-icon-actions">
+            <button type="button" id="mb-custom-upload" class="mini-btn">Upload .svg…</button>
+            <button type="button" id="mb-custom-clear" class="mini-btn">Clear</button>
+            <input type="file" id="mb-custom-file" accept=".svg,image/svg+xml" hidden>
+          </div>
+        </div>
+        <textarea id="mb-custom-icon" rows="4" spellcheck="false" placeholder="<svg xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 24 24&quot;>…</svg>">${existing ? escapeHtml(existing.customIcon || '') : ''}</textarea>
+        <div class="hint-text">Paste SVG markup or upload an .svg file (max 128 KB). Used instead of the site favicon everywhere — icon-only tiles, normal tiles and rows — and stays crisp at any size. Leave empty to use the site's own icon.</div>
+      </div>
       ${existing ? `<div class="field"><label>Page preview (thumbnail)</label>
         <select id="mb-thumb-mode">
           <option value="default" ${(existing.thumbMode !== 'show' && existing.thumbMode !== 'hide') ? 'selected' : ''}>Use global setting (${DB.settingsOf(STATE).showPreviews !== false ? 'on' : 'off'})</option>
@@ -590,19 +703,41 @@
     openModal(body, () => {
       $('#mb-cancel').onclick = closeModal;
       $('#mb-url').focus();
+      const customTa = $('#mb-custom-icon');
+      const updateCustomPreview = () => {
+        const pv = $('#mb-custom-preview');
+        const parsed = parseCustomIconInput(customTa.value);
+        if (!customTa.value.trim()) { pv.innerHTML = existing ? bookmarkIconHtml(existing, 'bm-favicon') : ''; return; }
+        pv.innerHTML = parsed.error
+          ? '<span class="custom-icon-invalid">Invalid SVG</span>'
+          : `<img src="${escapeHtml('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(parsed.value))}" alt="">`;
+      };
+      customTa.addEventListener('input', updateCustomPreview);
+      updateCustomPreview();
+      $('#mb-custom-upload').onclick = () => $('#mb-custom-file').click();
+      $('#mb-custom-file').addEventListener('change', async () => {
+        const file = $('#mb-custom-file').files && $('#mb-custom-file').files[0];
+        if (!file) return;
+        if (file.size > 131072) { toast('SVG file is too large (max 128 KB)'); return; }
+        try { customTa.value = await file.text(); updateCustomPreview(); }
+        catch (e) { toast('Could not read that file'); }
+      });
+      $('#mb-custom-clear').onclick = () => { customTa.value = ''; updateCustomPreview(); customTa.focus(); };
       $('#mb-save').onclick = async () => {
         const url = $('#mb-url').value.trim();
         if (!url) { toast('URL is required'); return; }
+        const parsedCustom = parseCustomIconInput(customTa.value);
+        if (parsedCustom.error) { toast(parsedCustom.error); return; }
         const title = $('#mb-title').value.trim() || url;
         const collectionId = $('#mb-collection').value;
         const tags = $('#mb-tags').value.split(',').map(t => t.trim()).filter(Boolean);
         const notes = $('#mb-notes').value;
         if (existing) {
           const tm = $('#mb-thumb-mode') ? $('#mb-thumb-mode').value : 'default';
-          await DB.updateBookmark(existing.id, { title, url, tags, notes, thumbMode: (tm === 'show' || tm === 'hide') ? tm : null });
+          await DB.updateBookmark(existing.id, { title, url, tags, notes, customIcon: parsedCustom.value, thumbMode: (tm === 'show' || tm === 'hide') ? tm : null });
           if (collectionId !== existing.collectionId) await DB.moveBookmarks([existing.id], collectionId);
         } else {
-          await DB.createBookmark(collectionId, activeWorkspaceId(), { title, url, tags, notes });
+          await DB.createBookmark(collectionId, activeWorkspaceId(), { title, url, tags, notes, customIcon: parsedCustom.value });
         }
         await reload(); closeModal();
       };
@@ -718,7 +853,8 @@
           const meta = await Favicons.refetchMeta(bm.url);
           const patch = {};
           if (meta.title && meta.title !== bm.title) patch.title = meta.title;
-          if (meta.favicon && meta.favicon !== bm.favicon) patch.favicon = meta.favicon;
+          // Icons are never touched by refetch: a bookmark's custom SVG and
+          // its stored favicon are preserved exactly as they are.
           if (meta.description !== (bm.description || '')) patch.description = meta.description;
           if (meta.siteName !== (bm.siteName || '')) patch.siteName = meta.siteName;
           if (wantPreviews && meta.image && await Thumbs.fetchAndStore(bm.id, meta.image)) { patch.thumbAt = Date.now(); previews++; }

@@ -523,6 +523,13 @@ body.dragging-tab .widget-ghost { display: flex; }
 
 .bookmarks-list { display: flex; flex-direction: column; padding: 7px; gap: 2px; min-height: 0; flex: 1 1 auto; overflow-y: auto; scrollbar-width: thin; }
 .bookmarks-list.is-empty { align-items: center; justify-content: center; }
+#board .bookmark-tile img.bm-icononly { width: min(100%, 128px); height: min(100%, 128px); object-fit: contain; flex-shrink: 0; }
+.custom-icon-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.custom-icon-preview { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; flex-shrink: 0; border: var(--border-w) solid var(--border-color); border-radius: var(--r-ctrl); background: var(--bg-color); overflow: hidden; }
+.custom-icon-preview img { max-width: 44px; max-height: 44px; object-fit: contain; }
+.custom-icon-preview .bm-favicon { width: 28px; height: 28px; }
+.custom-icon-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.custom-icon-invalid { font-size: 11px; color: var(--error-color, #e5534b); text-align: center; padding: 4px; }
 .bm-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
 .bookmark-tile .bm-menu-btn, .bookmark-tile .bm-select, .bookmark-tile .bm-pin-ic { z-index: 2; }
 .bm-poster-list { width: 26px; height: 39px; object-fit: cover; border-radius: var(--r-tiny); flex-shrink: 0; }

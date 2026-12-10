@@ -1048,7 +1048,20 @@ function cleanFavicon(f) {
   return (typeof f === 'string' && (/^https?:\/\//i.test(f) || /^data:image\//i.test(f))) ? f : '';
 }
 
-async function createBookmark(collectionId, workspaceId, { title, url, favicon, tags, notes }) {
+/* Per-bookmark custom SVG icon (raw markup). Rendered only as an <img>
+   data: URI, so scripts inside it can never execute; still reject them
+   (and event handlers / javascript: URLs) here as defence in depth. */
+function cleanCustomIcon(s) {
+  if (typeof s !== 'string') return null;
+  const v = s.trim();
+  if (!v) return null;
+  if (v.length > 131072) return null;
+  if (!/<svg[\s>]/i.test(v.slice(0, 1000)) || !/<\/svg>\s*$/i.test(v)) return null;
+  if (/<script[\s>]|\son\w+\s*=|javascript:/i.test(v)) return null;
+  return v;
+}
+
+async function createBookmark(collectionId, workspaceId, { title, url, favicon, tags, notes, customIcon }) {
   favicon = cleanFavicon(favicon);
   return setState((d) => {
     const id = uid();
@@ -1057,6 +1070,7 @@ async function createBookmark(collectionId, workspaceId, { title, url, favicon, 
       id, collectionId, workspaceId,
       title: title || url, url,
       favicon: favicon || '',
+      customIcon: cleanCustomIcon(customIcon),
       tags: tags || [],
       notes: notes || '',
       pinned: false,
@@ -1070,6 +1084,7 @@ async function createBookmark(collectionId, workspaceId, { title, url, favicon, 
 
 async function updateBookmark(id, patch) {
   if (patch && 'favicon' in patch) patch = Object.assign({}, patch, { favicon: cleanFavicon(patch.favicon) });
+  if (patch && 'customIcon' in patch) patch = Object.assign({}, patch, { customIcon: cleanCustomIcon(patch.customIcon) });
   return setState((d) => {
     if (d.bookmarks[id]) Object.assign(d.bookmarks[id], patch);
     return d.bookmarks[id];
@@ -1086,6 +1101,7 @@ async function updateBookmarks(patches) {
       if (!d.bookmarks[id]) continue;
       const p = Object.assign({}, patch);
       if ('favicon' in p) p.favicon = cleanFavicon(p.favicon);
+      if ('customIcon' in p) p.customIcon = cleanCustomIcon(p.customIcon);
       Object.assign(d.bookmarks[id], p);
     }
   });

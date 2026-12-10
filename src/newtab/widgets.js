@@ -179,11 +179,11 @@
       mix(w.tintColor); mix(w.tintColor && tintBaseColor());   // the card's own background, and the theme colour it is mixed into
       mix(JSON.stringify(DB.normalizeCells(w)));   // footprint: a moved/resized card must rebuild so its handlers see fresh cells
       mix(col.name); mix(col.color); mix(col.pinned); mix(col.sortMode);
-      mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource); mix(col.bookmarkCols || 0); mix(col.bookmarkRows || 0);
+      mix(col.viewMode); mix(col.description); mix(col.syncSource); mix(DB.settingsOf(STATE).faviconSource); mix(col.bookmarkCols || 0); mix(col.bookmarkRows || 0); mix(col.iconOnly ? 1 : 0);
       for (const b of bookmarksForCollection(col.id)) {
         mix(b.id); mix(b.title); mix(b.url); mix(b.order);
         mix(b.pinned); mix(b.tintColor); mix(b.visitTime || 0); mix(b.favicon);
-        mix(b.description); mix(b.thumbAt || 0); mix(b.thumbMode); mix(b.tmdb ? b.tmdb.posterPath : ''); mix(b.steam ? b.steam.url : '');
+        mix(b.description); mix(b.thumbAt || 0); mix(b.thumbMode); mix(b.tmdb ? b.tmdb.posterPath : ''); mix(b.steam ? b.steam.url : ''); mix(b.customIcon || '');
         mix(SELECTED.has(b.id) ? 1 : 0);
       }
       mix(DB.settingsOf(STATE).showPreviews);
